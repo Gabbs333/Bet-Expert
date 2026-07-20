@@ -1,0 +1,232 @@
+# =============================================================================
+# Configuration centralisée — Agent IA d'analyse de paris sportifs (v5)
+# Référence : SPEC_TECHNIQUE_v5.md, section 12
+# =============================================================================
+
+# ---------------------------------------------------------------------------
+# Marchés actifs (nouveau v5 — taxonomie section 6.1)
+# ---------------------------------------------------------------------------
+marches_niveau_1_actifs:
+  - famille: "resultat"
+    periodes: ["fin_de_match"]
+  - famille: "double_chance"
+    periodes: ["fin_de_match"]
+  - famille: "handicap_3_choix"
+    periodes: ["fin_de_match"]
+  - famille: "handicap_asiatique"
+    periodes: ["fin_de_match"]
+  - famille: "total_buts"
+    periodes: ["fin_de_match"]
+    par_equipe: true
+  - famille: "btts"
+    periodes: ["fin_de_match"]
+  - famille: "cartons"
+    periodes: ["fin_de_match"]
+  - famille: "cage_inviolee"
+    periodes: ["fin_de_match"]
+    par_equipe: true
+  - famille: "buteur_passeur"
+    periodes: ["fin_de_match"]
+
+marches_niveau_2_actifs: []
+
+# ---------------------------------------------------------------------------
+# Compétitions couvertes
+# ---------------------------------------------------------------------------
+competitions_couvertes:
+  - "Premier League"
+  - "La Liga"
+  - "Serie A"
+  - "Bundesliga"
+  - "Ligue 1"
+  - "Ligue 2"
+  - "Championship"
+
+# ---------------------------------------------------------------------------
+# Seuils du comparateur (v5)
+# ---------------------------------------------------------------------------
+seuils_comparateur:
+  value_minimum: 0.05
+  confiances_acceptees: ["moyen", "eleve"]
+  confiance_extraction_minimum: "moyen"
+  marge_bookmaker_par_defaut: 0.05
+  methode_retrait_marge: "shin"
+  shin_z_borne_max: 0.2
+  marge_bookmaker_par_defaut_par_marche:
+    "1x2": 0.05
+    buts: 0.06
+    cartons: 0.07
+    buteur_passeur: 0.15
+
+# ---------------------------------------------------------------------------
+# Couverture dense de l'agent multi-marchés (v4/v5)
+# ---------------------------------------------------------------------------
+marches_denses:
+  buts_seuils_standards: [1.5, 2.5, 3.5]
+  cartons_seuils_standards: [3.5, 4.5, 5.5]
+  nombre_candidats_buteurs: 6
+
+# ---------------------------------------------------------------------------
+# Calcul du risque d'intégrité
+# ---------------------------------------------------------------------------
+risque_integrite:
+  poids:
+    enjeu_nul: 0.35
+    niveau_competition: 0.20
+    calendrier_charge: 0.20
+    mouvement_cote_anormal: 0.25
+  seuils:
+    faible_max: 0.3
+    moyen_max: 0.6
+  competitions_a_surveiller: []
+  mouvement_cote_pourcentage_seuil: 15
+  mouvement_cote_fenetre_heures: 6
+
+# ---------------------------------------------------------------------------
+# Coupon Builder (v5)
+# ---------------------------------------------------------------------------
+coupon_builder:
+  nombre_selections_cible: 4
+  poids_confiance:
+    eleve: 1.0
+    moyen: 0.6
+  max_selections_meme_competition: 2
+  profils: ["prudent", "equilibre", "audacieux"]
+  nombre_selections_par_profil:
+    prudent: 2
+    equilibre: 4
+    audacieux: 6
+  seuil_avertissement_probabilite_combinee: 0.5
+  target_odds:
+    enabled: false
+    cote: 5.0
+    tolerance: 0.10
+    max_selections: 6
+
+# ---------------------------------------------------------------------------
+# Profils de bookmakers
+# ---------------------------------------------------------------------------
+bookmaker_profiles:
+  betpawa:
+    une_selection_par_match: true
+
+# ---------------------------------------------------------------------------
+# Fuzzy matching
+# ---------------------------------------------------------------------------
+fuzzy_matching:
+  seuil_similarite_minimum: 0.85
+  demander_confirmation_si_ambigu: true
+
+# ---------------------------------------------------------------------------
+# Fréquence de rafraîchissement
+# ---------------------------------------------------------------------------
+frequence_rafraichissement:
+  enrichissement_minutes: 60
+
+# ---------------------------------------------------------------------------
+# LLM Provider
+# ---------------------------------------------------------------------------
+llm:
+  provider: "deepseek"
+  provider_vision: "nvidia"
+  defaults:
+    max_tokens: 8192
+    temperature: 0.0
+    max_retries: 3
+    timeout_seconds: 120
+    retry_backoff_base: 2
+  providers:
+    anthropic:
+      api_key_env: "ANTHROPIC_API_KEY"
+      model_text: "claude-sonnet-4-20250514"
+      model_vision: "claude-sonnet-4-20250514"
+    openai:
+      api_key_env: "OPENAI_API_KEY"
+      base_url: "https://api.openai.com/v1"
+      model_text: "gpt-4o"
+      model_vision: "gpt-4o"
+      pricing: { input_per_mtok: 2.50, output_per_mtok: 10.0 }
+    deepseek:
+      api_key_env: "DEEPSEEK_API_KEY"
+      base_url: "https://api.deepseek.com/v1"
+      model_text: "deepseek-chat"
+      model_vision: "deepseek-chat"
+      pricing: { input_per_mtok: 0.27, output_per_mtok: 1.10 }
+    zhipu:
+      api_key_env: "ZHIPU_API_KEY"
+      base_url: "https://open.bigmodel.cn/api/paas/v4"
+      model_text: "glm-4-plus"
+      model_vision: "glm-4v-plus"
+      pricing: { input_per_mtok: 1.00, output_per_mtok: 1.00 }
+
+    # -------------------------------------------------------------------
+    # Tokencnn — API Gateway pour Qwen-VL-Plus
+    # -------------------------------------------------------------------
+    tokencnn:
+      api_key_env: "TOKENCNN_API_KEY"
+      base_url: "https://www.tokencnn.com/v1"
+      model_text: "doubao-1-5-vision-pro-32k"
+      model_vision: "doubao-1-5-vision-pro-32k"
+      pricing: { input_per_mtok: 0.0, output_per_mtok: 0.0 }
+
+    # -------------------------------------------------------------------
+    # NVIDIA NIM — 1000 crédits gratuits, modèles vision performants
+    # Key  : https://build.nvidia.com
+    # URL  : https://integrate.api.nvidia.com/v1 (OpenAI-compatible)
+    # VLMs : nemotron-nano-12b-v2-vl, llama-3.2-11b-vision-instruct
+    # -------------------------------------------------------------------
+    nvidia:
+      api_key_env: "NVIDIA_API_KEY"
+      base_url: "https://integrate.api.nvidia.com/v1"
+      model_text: "meta/llama-3.2-11b-vision-instruct"
+      model_vision: "nvidia/nemotron-nano-12b-v2-vl"
+      pricing: { input_per_mtok: 0.0, output_per_mtok: 0.0 }
+
+    # -------------------------------------------------------------------
+    # OpenRouter — crédit gratuit, 200+ modèles vision
+    # Clé : https://openrouter.ai/keys
+    # Modèle gratuit : google/gemini-2.0-flash-001:free
+    # -------------------------------------------------------------------
+    openrouter:
+      api_key_env: "OPENROUTER_API_KEY"
+      base_url: "https://openrouter.ai/api/v1"
+      model_text: "google/gemini-3.1-flash-lite-image"
+      model_vision: "google/gemini-3.1-flash-lite-image"
+      pricing: { input_per_mtok: 0.0, output_per_mtok: 0.0 }
+
+    # -------------------------------------------------------------------
+    # Hugging Face — gratuit, vision Florence-2
+    # -------------------------------------------------------------------
+    hf:
+      api_key_env: "HF_API_KEY"
+      base_url: "https://api-inference.huggingface.co/models/microsoft/Florence-2-large/v1"
+      model_text: "microsoft/Florence-2-large"
+      model_vision: "microsoft/Florence-2-large"
+      pricing: { input_per_mtok: 0.0, output_per_mtok: 0.0 }
+
+    # -------------------------------------------------------------------
+    # Groq — gratuit, ultra-rapide, vision (llama-3.2-11b-vision)
+    # Clé : https://console.groq.com/keys
+    # -------------------------------------------------------------------
+    groq:
+      api_key_env: "GROQ_API_KEY"
+      base_url: "https://api.groq.com/openai/v1"
+      model_text: "llama-3.2-11b-vision-preview"
+      model_vision: "llama-3.2-11b-vision-preview"
+      pricing: { input_per_mtok: 0.0, output_per_mtok: 0.0 }
+
+    # -------------------------------------------------------------------
+    # Google Gemini — gratuit 1500 req/jour
+    # -------------------------------------------------------------------
+    gemini:
+      api_key_env: "GEMINI_API_KEY"
+      base_url: "https://generativelanguage.googleapis.com/v1beta/openai"
+      model_text: "gemini-2.5-flash-lite"
+      model_vision: "gemini-2.5-flash-lite"
+      pricing: { input_per_mtok: 0.0, output_per_mtok: 0.0 }
+
+# ---------------------------------------------------------------------------
+# Stockage
+# ---------------------------------------------------------------------------
+stockage:
+  capture_ttl_jours: 7
