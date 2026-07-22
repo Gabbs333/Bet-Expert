@@ -4,8 +4,23 @@
 # =============================================================================
 
 # ---------------------------------------------------------------------------
-# Marchés actifs (nouveau v5 — taxonomie section 6.1)
+# Marches actifs (nouveau v5 — taxonomie section 6.1)
 # ---------------------------------------------------------------------------
+
+# Guide de raisonnement pour la classification (v7 — principes, pas grammaire)
+# DeepSeek V4 Pro a sa propre connaissance des marches.
+# Ces parametres l'aident a structurer son raisonnement pour BetPawa.
+classification_principles:
+  enabled: true
+  # Separateurs indiquant un marche combine dans le titre
+  combination_separators: ["et", "&", "and", "+"]
+  # Le sous-marche a toujours moins d'options que le marche principal
+  sub_market_has_fewer_options: true
+  # Normaliser les selections (Oui/Non, Over/Under, 1/X/2...)
+  normalize_selections: true
+  # Rejeter les items incomplets (cible manquante pour un combine)
+  reject_incomplete_combined: true
+
 marches_niveau_1_actifs:
   - famille: "resultat"
     periodes: ["fin_de_match"]

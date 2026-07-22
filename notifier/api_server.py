@@ -1,0 +1,470 @@
+"""Serveur API FastAPI — Bet Expert.
+
+Endpoints:
+- POST /api/extract : upload d'images, lance l'extraction, retourne les items
+- POST /api/analyze : lance l'analyse (enrichissement + IA + coupons)
+- GET  /api/health  : health check
+
+Lancement :
+    cd sports-betting-agent
+    python -m uvicorn notifier.api_server:app --host 0.0.0.0 --port 8501 --reload
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import shutil
+import sys
+import tempfile
+import uuid
+from pathlib import Path
+from typing import List, Optional
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from dotenv import load_dotenv
+
+_env_path = Path(__file__).resolve().parent.parent / ".env"
+load_dotenv(_env_path, override=True)
+
+from fastapi import FastAPI, File, UploadFile, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+
+logger = logging.getLogger(__name__)
+logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+
+app = FastAPI(title="Bet Expert API", version="5.0.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+# =============================================================================
+# Modeles de donnees
+# =============================================================================
+
+class ExtractionItemResponse(BaseModel):
+    uid: str
+    match_id: str
+    equipe_domicile: str
+    equipe_exterieur: str
+    competition: str
+    marche: str
+    periode: str
+    cible: Optional[str] = None
+    selection: str
+    cote: float
+    coup_envoi: str
+    confiance: str
+
+
+class ExtractResponse(BaseModel):
+    items: List[ExtractionItemResponse]
+    nb_matchs: int
+    nb_items: int
+
+
+class AnalyseRequest(BaseModel):
+    items: List[ExtractionItemResponse]
+    target_odds_enabled: bool = False
+    target_odds_value: float = 5.0
+    multi_sel_par_match: bool = False
+
+
+class Analyse1X2Item(BaseModel):
+    match: str
+    victoire_domicile: float
+    nul: float
+    victoire_exterieur: float
+    confiance: str
+    justification: str
+
+
+class AnalyseMultiItem(BaseModel):
+    match: str
+    famille: str
+    periode: str = "fin_de_match"
+    cible: Optional[str] = None
+    selection: str
+    probabilite: float
+    confiance: str
+    justification: str
+
+
+class CouponSelection(BaseModel):
+    match: str
+    marche: str
+    selection: str
+    cote: float
+
+
+class CouponResponse(BaseModel):
+    profil: str
+    cote_combinee: float
+    probabilite_combinee: float
+    value_coupon: float
+    nb_selections: int
+    avertissement_proba: bool = False
+    message_avertissement: str = ""
+    selections: List[CouponSelection]
+
+
+class AnalyseResponse(BaseModel):
+    analyses_1x2: List[Analyse1X2Item] = []
+    analyses_multi: List[AnalyseMultiItem] = []
+    coupons: List[CouponResponse] = []
+    builder_source: str = ""
+
+
+# =============================================================================
+# Orchestrator (singleton)
+# =============================================================================
+
+_orchestrator = None
+
+
+def _get_orchestrator():
+    global _orchestrator
+    if _orchestrator is None:
+        from orchestrator.scheduler import Orchestrator
+        _orchestrator = Orchestrator()
+        logger.info("Orchestrator initialise")
+    return _orchestrator
+
+
+# =============================================================================
+# Routes API
+# =============================================================================
+
+
+@app.get("/api/health")
+async def health():
+    return {"status": "ok", "service": "bet-expert-api"}
+
+
+@app.get("/api/extract/progress")
+async def extraction_progress():
+    """Retourne la progression de l'extraction en cours."""
+    orch = _get_orchestrator()
+    return orch.progress
+
+
+@app.post("/api/extract", response_model=ExtractResponse)
+async def extract_from_images(files: List[UploadFile] = File(...)):
+    if not files:
+        raise HTTPException(status_code=400, detail="Aucun fichier fourni")
+
+    temp_dir = tempfile.mkdtemp(prefix="betexpert_")
+    saved_paths: List[str] = []
+
+    try:
+        for f in files:
+            if not f.filename:
+                continue
+            ext = Path(f.filename).suffix or ".png"
+            safe_name = f"{uuid.uuid4().hex}{ext}"
+            dest = os.path.join(temp_dir, safe_name)
+            with open(dest, "wb") as buffer:
+                shutil.copyfileobj(f.file, buffer)
+            saved_paths.append(dest)
+            logger.info("Fichier sauvegarde : %s -> %s", f.filename, dest)
+
+        if not saved_paths:
+            raise HTTPException(status_code=400, detail="Aucun fichier valide")
+
+        logger.info("Lancement extraction sur %d fichiers...", len(saved_paths))
+        orch = _get_orchestrator()
+        result = await orch.process_captures(
+            saved_paths, cycle_id="api-extract", extract_only=True
+        )
+
+        items: List[ExtractionItemResponse] = []
+        for match in result.matches:
+            dom = (match.equipe_domicile_brut or "").strip()
+            ext = (match.equipe_exterieur_brut or "").strip()
+            if not dom or not ext:
+                continue
+            for ext_item in match.extractions:
+                uid = f"{match.match_id}_{len(items)}"
+                items.append(ExtractionItemResponse(
+                    uid=uid,
+                    match_id=match.match_id,
+                    equipe_domicile=dom,
+                    equipe_exterieur=ext,
+                    competition=match.competition_brut or "Non visible",
+                    marche=ext_item.marche,
+                    periode=getattr(ext_item, "periode", "fin_de_match"),
+                    cible=getattr(ext_item, "cible", None),
+                    selection=ext_item.selection,
+                    cote=ext_item.cote_extraite,
+                    coup_envoi=match.coup_envoi or "Non visible",
+                    confiance=ext_item.niveau_confiance_extraction,
+                ))
+
+        logger.info("Extraction terminee : %d matchs, %d items", len(result.matches), len(items))
+        return ExtractResponse(
+            items=items,
+            nb_matchs=len(result.matches),
+            nb_items=len(items),
+        )
+
+    except Exception as e:
+        logger.exception("Erreur extraction")
+        raise HTTPException(status_code=500, detail=str(e))
+
+    finally:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+
+
+@app.post("/api/analyze", response_model=AnalyseResponse)
+async def analyze(request: AnalyseRequest):
+    if not request.items:
+        raise HTTPException(status_code=400, detail="Aucun item fourni")
+
+    logger.info("Analyse lancee : %d items, target_odds=%s, multi_sel=%s",
+                len(request.items), request.target_odds_enabled, request.multi_sel_par_match)
+
+    try:
+        orch = _get_orchestrator()
+
+        # Regrouper par match avec gestion robuste de l'ordre inverse et fuzzy
+        match_groups = {}
+        for item in request.items:
+            dom_raw = item.equipe_domicile.strip()
+            ext_raw = item.equipe_exterieur.strip()
+            
+            # Creer une cle de match triee alphabetiquement pour fusionner A vs B et B vs A
+            teams = sorted([dom_raw.lower(), ext_raw.lower()])
+            mid_key = f"{teams[0]}||{teams[1]}"
+
+            # Si le match existe dejà sous une autre forme, on fusionne
+            found_key = None
+            for existing_key in match_groups.keys():
+                # Matching fuzzy simple : si l'une des cles est incluse ou tres proche
+                if existing_key == mid_key or existing_key.replace(" ", "") == mid_key.replace(" ", ""):
+                    found_key = existing_key
+                    break
+            
+            if found_key:
+                match_groups[found_key]["items"].append(item)
+            else:
+                match_groups[mid_key] = {
+                    "dom": dom_raw,
+                    "ext": ext_raw,
+                    "competition": item.competition if item.competition != "Non visible" else "",
+                    "items": [item],
+                }
+
+        all_analyses_1x2 = []
+        all_analyses_multi = []
+        all_opportunities = []
+
+        for mid, group in match_groups.items():
+            dom = group["dom"]
+            ext = group["ext"]
+            comp = group["competition"]
+            match_name = f"{dom} vs {ext}"
+
+            # Enrichissement
+            logger.info("Enrichissement %s vs %s...", dom, ext)
+            try:
+                enriched = await orch.enrichment_agent.enrich_match_full(
+                    equipe_domicile=dom,
+                    equipe_exterieur=ext,
+                    competition=comp,
+                )
+                analyst_input = enriched.to_analyst_input()
+            except Exception as e:
+                logger.warning("Enrichissement echec %s: %s", match_name, e)
+                from enrichment.match_context import AnalystInput
+                analyst_input = AnalystInput(
+                    equipe_domicile=dom, equipe_exterieur=ext,
+                    competition=comp,
+                )
+
+            # Analyse 1X2
+            try:
+                result_1x2 = await orch.analyste_1x2.analyze(analyst_input)
+                all_analyses_1x2.append({
+                    "match": match_name,
+                    "victoire_domicile": result_1x2.probabilites.victoire_domicile,
+                    "nul": result_1x2.probabilites.nul,
+                    "victoire_exterieur": result_1x2.probabilites.victoire_exterieur,
+                    "confiance": result_1x2.niveau_confiance,
+                    "justification": result_1x2.justification,
+                })
+                logger.info("1X2 OK: %s", match_name)
+            except Exception as e:
+                logger.warning("1X2 echec %s: %s", match_name, e)
+
+            # Analyse multi-marches
+            try:
+                dense = await orch.analyste_multi.analyze_dense(analyst_input)
+                for est in dense.estimations:
+                    all_analyses_multi.append({
+                        "match": match_name,
+                        "famille": est.famille,
+                        "periode": est.periode,
+                        "cible": est.cible,
+                        "selection": est.selection,
+                        "probabilite": est.probabilite,
+                        "confiance": est.niveau_confiance,
+                        "justification": est.justification,
+                    })
+                logger.info("Multi OK: %s (%d estimations)", match_name, len(dense.estimations))
+            except Exception as e:
+                logger.warning("Multi echec %s: %s", match_name, e)
+
+            # Opportunites pour le coupon builder
+            from comparator.value_calculator import Opportunity
+            for item in group["items"]:
+                cote = item.cote
+                proba = 0.5
+                confiance = "moyen"
+
+                for a in all_analyses_1x2:
+                    if a.get("match") == match_name:
+                        sel_map = {
+                            "1": a["victoire_domicile"], "victoire_domicile": a["victoire_domicile"],
+                            "x": a["nul"], "nul": a["nul"],
+                            "2": a["victoire_exterieur"], "victoire_exterieur": a["victoire_exterieur"],
+                        }
+                        sel_key = item.selection.lower().replace(" ", "_")
+                        proba = sel_map.get(sel_key, 0.5)
+                        confiance = a.get("confiance", "moyen")
+                        break
+
+                for a in all_analyses_multi:
+                    if a.get("match") == match_name and a.get("famille") == item.marche:
+                        if a.get("selection") == item.selection:
+                            proba = a.get("probabilite", 0.5)
+                            confiance = a.get("confiance", "moyen")
+                            break
+
+                all_opportunities.append(Opportunity(
+                    match_id=match_name, marche=item.marche, selection=item.selection,
+                    cote=cote, probabilite_estimee=proba,
+                    probabilite_implicite=1.0 / cote if cote > 0 else 0.5,
+                    value=(proba * cote) - 1,
+                    niveau_confiance_analyse=confiance,
+                    niveau_confiance_extraction=item.confiance,
+                    niveau_risque_integrite="faible",
+                ))
+
+        # Coupon Builder
+        coupons_raw = []
+        builder_source = ""
+        try:
+            from coupon_builder.builder import CouponBuilderLLM
+
+            competition_map = {
+                g["dom"] + " vs " + g["ext"]: g["competition"]
+                for g in match_groups.values()
+            }
+
+            builder_llm = CouponBuilderLLM(orch.provider, orch.config)
+            if request.target_odds_enabled:
+                builder_llm._target_cote = request.target_odds_value
+                builder_llm._target_enabled = True
+            else:
+                builder_llm._target_enabled = False
+
+            orch.coupon_builder.configure_bookmaker(
+                {"une_selection_par_match": not request.multi_sel_par_match}
+            )
+
+            analyses_context = {}
+            for g in match_groups.values():
+                mn = g["dom"] + " vs " + g["ext"]
+                analyses_context[mn] = {"1x2": {}, "multi": []}
+            for a in all_analyses_1x2:
+                if a["match"] in analyses_context:
+                    analyses_context[a["match"]]["1x2"] = a
+            for a in all_analyses_multi:
+                if a["match"] in analyses_context:
+                    analyses_context[a["match"]]["multi"].append(a)
+
+            coupons_raw_ia = await builder_llm.build(
+                all_opportunities, analyses_context, competition_map
+            )
+
+            if len(coupons_raw_ia) < 2:
+                orch.coupon_builder.configure_bookmaker(
+                    {"une_selection_par_match": not request.multi_sel_par_match}
+                )
+                coupons_raw_det = orch.coupon_builder.build(all_opportunities, competition_map)
+                existing_profils = {c.profil_risque for c in coupons_raw_ia}
+                for c in coupons_raw_det:
+                    if c.profil_risque not in existing_profils:
+                        coupons_raw_ia.append(c)
+                builder_source = f"Bet Expert — {len(coupons_raw_ia)} coupons"
+            else:
+                builder_source = f"Bet Expert — {len(coupons_raw_ia)} coupons"
+            coupons_raw = coupons_raw_ia
+        except Exception as e:
+            logger.warning("Coupon builder echec: %s", e)
+
+        coupons = []
+        for c in coupons_raw:
+            coupons.append(CouponResponse(
+                profil=c.profil_risque,
+                cote_combinee=c.cote_combinee,
+                probabilite_combinee=c.probabilite_combinee,
+                value_coupon=c.value_coupon,
+                nb_selections=len(c.selections),
+                avertissement_proba=c.avertissement_proba,
+                message_avertissement=c.message_avertissement or "",
+                selections=[CouponSelection(
+                    match=s.match_id, marche=s.marche,
+                    selection=s.selection, cote=s.cote,
+                ) for s in c.selections],
+            ))
+
+        logger.info("Analyse terminee: %d 1X2, %d multi, %d coupons",
+                    len(all_analyses_1x2), len(all_analyses_multi), len(coupons))
+
+        return AnalyseResponse(
+            analyses_1x2=all_analyses_1x2,
+            analyses_multi=all_analyses_multi,
+            coupons=coupons,
+            builder_source=builder_source,
+        )
+
+    except Exception as e:
+        logger.exception("Erreur analyse")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/filter-invalid", response_model=ExtractResponse)
+async def filter_invalid(request: AnalyseRequest):
+    """Filtre simple base sur des regles heuristiques."""
+    accepted = []
+    rejected = []
+    for item in request.items:
+        sel = item.selection.lower().strip()
+        # Filtrage basique pour retirer les stats/head-to-head
+        is_invalid = False
+        if '1:1' in sel or '0:1' in sel or '2:1' in sel or '3:0' in sel:
+            is_invalid = True
+        if not is_invalid:
+            accepted.append(item)
+        else:
+            rejected.append({"uid": item.uid, "reason": f"Score detecte dans la selection: {sel}"})
+    logger.info("Filtrage simple: %d acceptes, %d rejetes", len(accepted), len(rejected))
+    return ExtractResponse(
+        items=accepted,
+        nb_matchs=len(set(it.match_id for it in accepted)),
+        nb_items=len(accepted),
+    )
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host="0.0.0.0", port=8501, log_level="info")

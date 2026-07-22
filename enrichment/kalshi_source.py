@@ -61,12 +61,22 @@ class KalshiSource(DataSource):
         try:
             markets = await self._search_match_markets(equipe_domicile, equipe_exterieur)
             if markets:
-                # Ajouter les probas Kalshi comme stats supplémentaires
-                data.stats_domicile["kalshi_markets"] = len(markets)
+                # Stocker dans kalshi_predictions pour l'analyste
                 for m in markets:
-                    key = f"kalshi_{m['title'].replace(' ','_')[:50]}"
-                    data.stats_domicile[key] = m.get("probability", 0)
-
+                    prob = m.get("probability", 0)
+                    title = m.get("title", "").lower()
+                    if ("win" in title or "victory" in title or "gagne" in title):
+                        if equipe_domicile.lower() in title:
+                            data.kalshi_predictions["victoire_domicile"] = round(prob, 3)
+                        elif equipe_exterieur.lower() in title:
+                            data.kalshi_predictions["victoire_exterieur"] = round(prob, 3)
+                    elif "draw" in title or "nul" in title:
+                        data.kalshi_predictions["nul"] = round(prob, 3)
+                    elif "over" in title:
+                        data.kalshi_predictions[f"over_{m['ticker']}"] = round(prob, 3)
+                    elif "under" in title:
+                        data.kalshi_predictions[f"under_{m['ticker']}"] = round(prob, 3)
+                    data.kalshi_volume += m.get("volume", 0)
                 logger.info(
                     "Kalshi: %s vs %s — %d marchés trouvés",
                     equipe_domicile, equipe_exterieur, len(markets),

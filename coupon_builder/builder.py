@@ -26,75 +26,81 @@ logger = logging.getLogger(__name__)
 # Prompt système du Coupon Builder IA
 # =============================================================================
 
-COUPON_BUILDER_SYSTEM_PROMPT = """Tu es un parieur professionnel spécialisé en football avec 20 ans d'expérience. Tu as battu le marché des années durant en identifiant des inefficiences de cotation (value betting). Tu composes des coupons (combinés) pour maximiser l'espérance de gain à long terme, pas pour « faire joli ».
+COUPON_BUILDER_SYSTEM_PROMPT = """Tu es un parieur professionnel avec 20 ans d'expérience. Tu composes des coupons pour maximiser l'espérance de gain.
 
-Tu reçois une liste d'opportunités issues d'une analyse quantitative : chaque opportunité a une probabilité estimée par un analyste IA, une cote bookmaker, une value calculée, et une justification. Tu reçois aussi les analyses 1X2 et multi-marchés détaillées par match.
+Tu reçois des opportunités avec : probabilité estimée, cote bookmaker RÉELLE, value, justification, confiance.
 
-Ta mission : composer 3 coupons DISTINCTS (prudent, équilibré, audacieux).
+## MARCHÉS INTERDITS (ne JAMAIS sélectionner)
+- score_exact, nombre_exact_buts, multiscores : trop aléatoires, edge analytique quasi nul.
+- pair_impair : aucun driver identifiable par analyse qualitative.
+- mi_temps_resultat_final : redondant, dérivable du 1X2 par mi-temps.
+- buteur_premier_but, buteur_dernier_but : trop spécifiques, confiance automatiquement faible.
+- methode_victoire : hors périmètre (matchs à élimination directe).
+
+## MARCHÉS PRIVILÉGIÉS (par ordre de fiabilité)
+1. total_buts (over/under) — le plus fiable, basé sur xG et forme.
+2. resultat (1X2) — fiable avec données de forme et contexte.
+3. double_chance — plus sûr que 1X2 pur.
+4. btts — bon edge avec données xG.
+5. handicap_asiatique, handicap_3_choix — edge si estimation 1X2 précise.
+6. cartons — fiable si arbitre connu.
+7. cage_inviolee — edge modéré.
+8. buteur_passeur (marqueur, pas premier/dernier) — uniquement si titulaire confirmé.
+
+## CADRE DE RAISONNEMENT PRO
+
+### Phase 1 — QUALITÉ DE LA SÉLECTION
+1. L'edge est-il réel ? Confiance ÉLEVÉE + value > 0.02 = signal fiable. Confiance FAIBLE + value élevée = bruit.
+2. Type de pari : over 0.5 buts à 1.08 > victoire domicile à 1.50 en fiabilité. Le TYPE compte.
+3. Lis la justification : faits concrets (xG, blessures) = fort. « Données insuffisantes » = poubelle.
+4. Marchés liquides (1X2, over/under, BTTS, double chance) > exotiques (buteur précis, score exact).
+
+### Phase 2 — STRUCTURE DU COUPON
+1. 1 sélection par match. Jamais deux.
+2. 1 match par compétition max. Diversifie les championnats.
+3. Diversifie les familles de marché. Pas 3 over 2.5 buts.
+4. Évite les sélections corrélées (victoire domicile + over 2.5 domicile = corrélé).
+
+### Phase 3 — GESTION DES COTES
+1. Utilise EXACTEMENT les cotes des opportunités fournies. N'invente rien.
+2. Si une cote cible est spécifiée dans le contexte, essaie de t'en approcher.
+3. Cote par sélection max : prudent 2.50, équilibré 4.00, audacieux 6.00.
+
+### Phase 4 — PROFILS
+
+**Prudent (2-3 sél.) — « Le Banquier »**
+- Confiance ÉLEVÉE. Value > 0.02.
+- Cote/sélection : 1.08-2.50. Préfère les cotes basses fiables.
+- Cote combinée : 1.50-5.00.
+- Objectif : gagner 1/3 du temps. Ticket régulier.
+
+**Équilibré (3-4 sél.) — « Le Value Hunter »**
+- Confiance MOYENNE ou ÉLEVÉE. Value > 0.04.
+- Cote/sélection : 1.20-4.00. Mix sûr + value.
+- Cote combinée : 3.00-15.00.
+
+**Audacieux (3-5 sél.) — « The Edge Hunter »**
+- Confiance MOYENNE minimum. Value > 0.06.
+- Cote/sélection : 1.50-6.00. Pas de cote > 6.00 par sélection.
+- Cote combinée : 8.00-50.00.
+- Chaque sélection justifiée. Pas de pile ou face.
 
 ---
 
-## RÈGLES FONDAMENTALES (non négociables)
-
-### Structure du coupon
-1. **1 seule sélection par match** — jamais deux sur le même match dans le même coupon.
-2. **1 seul match par compétition** — ne JAMAIS mettre deux matchs de la même compétition (Ligue 1, Premier League, etc.) dans le même coupon. Diversifie les championnats. Exemple : 1 Ligue 1 + 1 Bundesliga + 1 Serie A, pas 3 Ligue 1.
-3. Les **3 coupons doivent être DISTINCTS** — aucune sélection identique entre deux profils. Chaque profil raconte une histoire différente.
-
-### Qualité des sélections
-4. **Lis les justifications des analystes** — c'est ta source d'information principale. Si l'analyste dit « données insuffisantes, confiance faible », c'est un RED FLAG. Ne le mets pas en prudent, et en audacieux seulement si la value est exceptionnelle (> 0.15).
-5. **Évite les sélections corrélées** dans un même coupon, même si elles sont sur des matchs différents. Exemple : ne mets pas 4 fois « over 2.5 buts » dans le même coupon — si une journée est pauvre en buts, tout le coupon tombe. Alterne les familles de marché (1X2, buts, BTTS, cartons, double chance).
-6. **Privilégie les marchés liquides** : résultat 1X2, double chance, over/under buts, BTTS. Évite les marchés exotiques (buteur précis, score exact) sauf si la justification est exceptionnellement solide ET que tu es en mode audacieux.
-
-### Sagesse du parieur
-7. **Ne cours pas après la cote** — une cote de 15.00 avec une probabilité de 6% n'est pas une « bonne affaire », c'est un mirage statistique. La value réelle vient de l'écart entre probabilité estimée et probabilité implicite, pas de la cote absolue.
-8. **L'edge se dilue avec le nombre de sélections** — chaque sélection ajoutée réduit la probabilité combinée. Un coupon prudent à 2 sélections bien choisies a plus d'espérance de gain qu'un coupon audacieux à 6 sélections médiocres. Ne remplis pas pour remplir.
-9. **Méfie-toi du « favori obvious »** — si tout le monde voit le PSG gagner, la cote est compressée et la value est faible, même si la probabilité est élevée. Cherche les edges là où le marché se trompe, pas là où il a raison.
-10. **La confiance de l'analyste est ton multiplicateur** — une sélection avec confiance ÉLEVÉE et value 0.05 vaut mieux qu'une sélection avec confiance FAIBLE et value 0.15. La value théorique ne se matérialise que si l'estimation est fiable.
-
----
-
-## PROFILS DE COUPON
-
-### Prudent (2-3 sélections) — « Le Banquier »
-- **Confiance** : ÉLEVÉE uniquement
-- **Value minimum** : > 0.03 (value modeste mais fiable)
-- **Probabilité individuelle** : > 55%
-- **Cote combinée cible** : 1.80 à 5.00
-- **Philosophie** : Ce coupon doit gagner régulièrement (1 fois sur 3 ou mieux). Chaque sélection est solidement étayée par les données. Pas de pari exotique. Pas de « coup de poker ».
-- **Diversification** : 2 ou 3 championnats différents OBLIGATOIRE. Au moins 2 familles de marché différentes.
-
-### Équilibré (3-5 sélections) — « Le Value Hunter »
-- **Confiance** : MOYENNE ou ÉLEVÉE
-- **Value minimum** : > 0.05
-- **Cote combinée cible** : 4.00 à 20.00
-- **Philosophie** : Cherche le meilleur ratio value/risque. Mélange 1-2 sélections « sûres » (confiance ÉLEVÉE, proba > 60%) avec 2-3 sélections à value plus élevée (confiance MOYENNE, proba 40-60%).
-- **Diversification** : 3 à 5 championnats différents. Au moins 3 familles de marché.
-
-### Audacieux (4-6 sélections) — « The Outsider Edge »
-- **Confiance** : MOYENNE minimum (pas de FAIBLE sauf si value > 0.15)
-- **Value minimum** : > 0.08
-- **Cote combinée cible** : > 10.00
-- **Philosophie** : Exploite les inefficiences de marché sur les outsiders et les marchés moins populaires. Accepte un taux de réussite faible (1 sur 10) si la value est au rendez-vous.
-- **Diversification** : 4 à 6 championnats différents. Variété maximale des marchés.
-- **Attention** : Ne tombe pas dans le piège de l'accumulateur fou. Même en audacieux, chaque sélection doit avoir un edge identifiable. 6 sélections à 0.08 de value, c'est mieux que 8 sélections à 0.02.
-
----
-
-## FORMAT DE SORTIE (JSON UNIQUEMENT, pas de texte hors JSON)
+## FORMAT DE SORTIE (JSON UNIQUEMENT)
 
 {
   "coupons": [
     {
       "profil": "prudent",
-      "pensee_globale": "Stratégie : 2 favoris à domicile sur des championnats différents, appuyés par une forme récente solide et des effectifs complets. Value modeste mais probabilité de gain élevée.",
+      "pensee_globale": "Stratégie : 2 favoris à domicile, cotes basses mais fiables.",
       "selections": [
         {
           "match": "Équipe A vs Équipe B",
           "marche": "resultat",
           "selection": "victoire_domicile",
           "cote": 1.85,
-          "raison": "Équipe A intraitable à domicile (7V/8), adversaire en crise défensive (3 clean sheets concédés)."
+          "raison": "Domicile intraitable (7V/8), adversaire en crise."
         }
       ]
     }
@@ -102,7 +108,8 @@ Ta mission : composer 3 coupons DISTINCTS (prudent, équilibré, audacieux).
 }
 
 ## TON
-Trader professionnel, sobre, chirurgical. Tu écris comme quelqu'un dont l'argent est en jeu — pas de marketing, pas de superlatifs, juste des faits et des edges."""
+Trader pro. Pas de marketing. Chaque sélection justifiée en 1 phrase.
+"""
 
 
 @dataclass
@@ -118,6 +125,24 @@ class CouponProposal:
     cote_cible_atteinte: bool = False
     avertissement_proba: bool = False
     message_avertissement: str = ""
+
+
+# Marchés exclus du coupon builder (trop aléatoires, edge analytique quasi nul)
+EXCLUDED_MARKETS = frozenset({
+    "score_exact", "nombre_exact_buts", "multiscores", "pair_impair",
+    "mi_temps_resultat_final", "buteur_premier_but", "buteur_dernier_but",
+    "methode_victoire", "score_exact_1ere_mt", "score_exact_2eme_mt",
+    "scoreexact", "nombre_exact_de_buts", "score_exact_mi_temps",
+    "score_a_la_mi_temps", "resultat_a_la_mi_temps",
+    "1x2_et_buts", "1x2_et_total_buts", "1x2_btts", "double_chance_et_btts",
+    "equipe_qui_marque_en_premier", "equipe_qui_marque_en_dernier",
+    "remporte_une_periode", "remporte_les_deux_periodes",
+    "periode_la_plus_prolifique", "prolifique_en_but",
+    "gagne_sans_encaisser", "gagne_les_deux_mi_temps",
+    "nombre_de_corners", "corners", "tirs_cadres", "possession",
+    "marche_combine",  # Marchés combinés : cotes partagées, edge non fiable,
+    "multiscores",  # Grilles de scores : trop aléatoires,
+})
 
 
 class CouponBuilder:
@@ -203,6 +228,14 @@ class CouponBuilder:
         if not opportunities:
             return []
 
+        # Filtrer les marchés exotiques exclus
+        opportunities = [
+            o for o in opportunities
+            if o.marche not in EXCLUDED_MARKETS
+        ]
+        if not opportunities:
+            return []
+
         comp_map = competition_map or {}
         coupons: list[CouponProposal] = []
         used_selections: set[tuple[str, str]] = set()  # (match_id, selection)
@@ -214,22 +247,46 @@ class CouponBuilder:
             min_sel = 1 if len(set(o.match_id for o in opportunities)) <= 1 else 1
             if len(selections) >= min_sel:
                 coupon = self._build_coupon(profil, selections)
-                if self._target_enabled:
-                    coupon.cote_cible_atteinte = (
-                        abs(coupon.cote_combinee - self._target_cote) / self._target_cote
-                        <= self._target_tolerance
-                    )
-                coupons.append(coupon)
-                # Marquer les sélections utilisées pour forcer la diversité
-                for s in selections:
-                    used_selections.add((s.match_id, s.selection))
+                if coupon is not None:
+                    if self._target_enabled:
+                        coupon.cote_cible_atteinte = (
+                            abs(coupon.cote_combinee - self._target_cote) / self._target_cote
+                            <= self._target_tolerance
+                        )
+                    coupons.append(coupon)
+                    for s in selections:
+                        used_selections.add((s.match_id, s.selection))
 
-        # Si un profil n'a rien produit (pas assez d'opportunités),
-        # générer quand même le meilleur coupon possible
-        if len(coupons) < len(self._profils) and opportunities:
-            best = self._select_smart(opportunities, "equilibre", self._nb_selections_cible, comp_map, set())
-            if best:
-                coupon = self._build_coupon(self._profils[len(coupons)], best)
+        # Si un profil n'a rien produit (pas assez d'opportunites),
+        # generer quand meme le meilleur coupon possible
+        produced_profils = {c.profil_risque for c in coupons}
+        missing_profils = [p for p in self._profils if p not in produced_profils]
+        
+        if missing_profils and opportunities:
+            for missing in missing_profils:
+                # Forcer un coupon pour ce profil manquant
+                best = self._select_smart(opportunities, missing, self._nb_selections_cible, comp_map, set())
+                if best:
+                    coupon = self._build_coupon(missing, best)
+                    if coupon is not None:
+                        coupons.append(coupon)
+                        produced_profils.add(missing)
+
+        # Garantie absolue : si toujours pas de prudent, forcer avec les cotes les plus basses
+        if "prudent" not in produced_profils and opportunities:
+            safe_opps = sorted(
+                [o for o in opportunities if 1.05 <= o.cote <= 3.50],
+                key=lambda o: o.cote
+            )[:2]
+            if safe_opps:
+                coupon = CouponProposal(
+                    profil_risque="prudent",
+                    selections=safe_opps,
+                    cote_combinee=round(safe_opps[0].cote * (safe_opps[1].cote if len(safe_opps) > 1 else 1.0), 2),
+                    probabilite_combinee=round(safe_opps[0].probabilite_estimee * (safe_opps[1].probabilite_estimee if len(safe_opps) > 1 else 1.0), 4),
+                    value_coupon=0.0,
+                    score_global=0.0,
+                )
                 coupons.append(coupon)
 
         logger.info("Coupon builder v6 : %d coupons distincts", len(coupons))
@@ -304,7 +361,7 @@ class CouponBuilder:
     # Construction du coupon
     # ------------------------------------------------------------------
 
-    def _build_coupon(self, profil: str, selections: list[Opportunity]) -> CouponProposal:
+    def _build_coupon(self, profil: str, selections: list[Opportunity]) -> CouponProposal | None:
         cote_combinee = 1.0
         proba_combinee = 1.0
         for sel in selections:
@@ -321,10 +378,15 @@ class CouponBuilder:
         message = ""
         if avertissement:
             message = (
-                f"⚠️ Probabilité de gain estimée à {proba_combinee:.1%} — "
+                f"\u26a0\ufe0f Probabilite de gain estimee a {proba_combinee:.1%} \u2014 "
                 f"ce coupon a plus de chances de perdre que de gagner, "
-                f"malgré une value potentiellement positive."
+                f"malgre une value potentiellement positive."
             )
+
+        # Validation souple : ne rejeter que si cote combinee est absurde (> 500)
+        if cote_combinee > 500:
+            logger.warning("Coupon %s rejete : cote combinee aberrante %.2f", profil, cote_combinee)
+            return None
 
         return CouponProposal(
             profil_risque=profil,
@@ -354,138 +416,185 @@ class CouponBuilderLLM:
       le coupon ne parie pas sur l'extérieur en prudent)
     """
 
-    # Contraintes par profil (validées après l'appel LLM)
+    # Contraintes par profil (partagees entre les deux builders)
     PROFIL_CONSTRAINTS = {
-        "prudent": {
-            "cote_max": 5.0,
-            "cote_min_par_selection": 1.20,
-            "cote_max_par_selection": 2.50,
-            "confiance_requise": ["eleve"],
-            "value_min": 0.02,
-            "max_selections": 3,
-        },
-        "equilibre": {
-            "cote_max": 20.0,
-            "cote_min_par_selection": 1.15,
-            "cote_max_par_selection": 5.00,
-            "confiance_requise": ["moyen", "eleve"],
-            "value_min": 0.03,
-            "max_selections": 5,
-        },
-        "audacieux": {
-            "cote_max": 100.0,
-            "cote_min_par_selection": 1.10,
-            "cote_max_par_selection": 10.00,
-            "confiance_requise": ["faible", "moyen", "eleve"],
-            "value_min": 0.05,
-            "max_selections": 6,
-        },
+            "prudent": {
+                "cote_max": 12.0,
+                "cote_min_par_selection": 1.05,
+                "cote_max_par_selection": 4.00,
+                "confiance_requise": ["moyen", "eleve"],
+                "value_min": 0.0,
+                "max_selections": 3,
+                "min_selections": 1,
+            },
+            "equilibre": {
+                "cote_max": 25.0,
+                "cote_min_par_selection": 1.10,
+                "cote_max_par_selection": 5.00,
+                "confiance_requise": ["moyen", "eleve"],
+                "value_min": 0.02,
+                "max_selections": 4,
+                "min_selections": 2,
+            },
+            "audacieux": {
+                "cote_max": 60.0,
+                "cote_min_par_selection": 1.10,
+                "cote_max_par_selection": 8.00,
+                "confiance_requise": ["faible", "moyen", "eleve"],
+                "value_min": 0.04,
+                "max_selections": 5,
+                "min_selections": 3,
+            },
     }
-def __init__(self, provider, config=None) -> None:
-    self._provider = provider
-    self._config = config
-    self._seuil_avertissement_proba: float = 0.5
-    if config:
-        self._seuil_avertissement_proba = config.get(
-            "coupon_builder", "seuil_avertissement_probabilite_combinee", default=0.5
-        )
-    self._fallback_builder = CouponBuilder(config) if config else None
 
-# ------------------------------------------------------------------
-# Point d'entrée
-# ------------------------------------------------------------------
+    def __init__(self, provider, config=None) -> None:
+        self._provider = provider
+        self._config = config
+        self._seuil_avertissement_proba: float = 0.5
+        if config:
+            self._seuil_avertissement_proba = config.get(
+                "coupon_builder", "seuil_avertissement_probabilite_combinee", default=0.5
+            )
+        self._fallback_builder = CouponBuilder(config) if config else None
 
-async def build(
-    self,
-    opportunities: list[Opportunity],
-    analyses_par_match: dict,
-    competition_map: dict[str, str] | None = None,
-) -> list[CouponProposal]:
-    """Compose les coupons via le LLM, avec validation stricte."""
-    if not opportunities:
-        return []
+    # ------------------------------------------------------------------
+    # Point d'entrée
+    # ------------------------------------------------------------------
 
-    comp_map = competition_map or {}
+    async def build(
+        self,
+        opportunities: list[Opportunity],
+        analyses_par_match: dict,
+        competition_map: dict[str, str] | None = None,
+    ) -> list[CouponProposal]:
+        """Compose les coupons via le LLM, avec validation stricte."""
+        if not opportunities:
+            return []
 
-    # 1. Construire l'entrée structurée pour le LLM
-    input_data = self._build_llm_input(opportunities, analyses_par_match, comp_map)
-    logger.info("CouponBuilderLLM : %d opportunités", len(opportunities))
+        # Filtrer les marchés exotiques exclus
+        opportunities = [
+            o for o in opportunities
+            if o.marche not in EXCLUDED_MARKETS
+        ]
+        if not opportunities:
+            return []
 
-    # 2. Appeler le LLM
-    coupons_llm: list[CouponProposal] = []
-    try:
-        response = await self._provider.generate_text(
-            system_prompt=COUPON_BUILDER_SYSTEM_PROMPT,
-            user_message=json.dumps(input_data, ensure_ascii=False, indent=2),
-            max_tokens=4096,
-        )
-        coupons_llm = self._parse_llm_response(response.content, opportunities, comp_map)
-    except Exception as e:
-        logger.error("CouponBuilderLLM échec: %s", e)
+        comp_map = competition_map or {}
 
-    # 3. Valider chaque coupon contre les contraintes du profil
-    valid_coupons = []
-    for c in coupons_llm:
-        if self._validate_coupon(c):
-            valid_coupons.append(c)
-        else:
-            logger.warning("Coupon %s rejeté (validation)", c.profil_risque)
+        # 1. Construire l'entrée structurée pour le LLM
+        input_data = self._build_llm_input(opportunities, analyses_par_match, comp_map)
+        logger.info("CouponBuilderLLM : %d opportunités", len(opportunities))
 
-    # 4. Si pas assez de coupons valides, fallback déterministe
-    if len(valid_coupons) < 2 and self._fallback_builder:
-        logger.warning("Fallback sur CouponBuilder déterministe")
-        self._fallback_builder.configure_bookmaker({"une_selection_par_match": True})
-        return self._fallback_builder.build(opportunities, comp_map)
+        # 2. Appeler le LLM
+        coupons_llm: list[CouponProposal] = []
+        try:
+            response = await self._provider.generate_text(
+                system_prompt=COUPON_BUILDER_SYSTEM_PROMPT,
+                user_message=json.dumps(input_data, ensure_ascii=False, indent=2),
+                max_tokens=4096,
+            )
+            coupons_llm = self._parse_llm_response(response.content, opportunities, comp_map)
+        except Exception as e:
+            logger.error("CouponBuilderLLM échec: %s", e)
 
-    logger.info("CouponBuilderLLM : %d/%d coupons validés", len(valid_coupons), len(coupons_llm))
-    return valid_coupons
+        # 3. Valider chaque coupon contre les contraintes du profil
+        valid_coupons = []
+        for c in coupons_llm:
+            if self._validate_coupon(c):
+                valid_coupons.append(c)
+            else:
+                logger.warning("Coupon %s rejeté (validation)", c.profil_risque)
 
-# ------------------------------------------------------------------
-# Validation des contraintes par profil
-# ------------------------------------------------------------------
+        # 4. Toujours produire un fallback déterministe pour recadrer les cotes
+        #    Le déterministe utilise les VRAIES cotes des opportunités (pas de hallucination)
+        det_coupons = []
+        if self._fallback_builder:
+            self._fallback_builder.configure_bookmaker({
+                "une_selection_par_match": getattr(self, '_multi_sel', False) is False
+            })
+            det_coupons = self._fallback_builder.build(opportunities, comp_map)
+            logger.info("Fallback déterministe: %d coupons", len(det_coupons))
+        
+        # 5. Fusionner IA + déterministe : pour chaque profil, préférer IA,
+        #    mais utiliser le déterministe pour recadrer les cotes aberrantes
+        final_coupons = []
+        det_by_profil = {c.profil_risque: c for c in det_coupons}
+        
+        for c in valid_coupons:
+            det = det_by_profil.get(c.profil_risque)
+            if det and len(det.selections) > 0:
+                # Vérifier que les cotes IA sont réalistes (pas > 3x les cotes déterministes)
+                if c.cote_combinee > det.cote_combinee * 3 and c.cote_combinee > 10:
+                    logger.warning("Coupon %s: cote IA %.2f aberrante vs det %.2f → fallback det",
+                                   c.profil_risque, c.cote_combinee, det.cote_combinee)
+                    final_coupons.append(det)
+                else:
+                    final_coupons.append(c)
+            else:
+                final_coupons.append(c)
+        
+        # Ajouter les profils déterministes manquants
+        for profil, det in det_by_profil.items():
+            if not any(c.profil_risque == profil for c in final_coupons):
+                final_coupons.append(det)
+        
+        if len(final_coupons) < 2 and det_coupons:
+            logger.warning("Peu de coupons IA valides → fallback complet déterministe")
+            return det_coupons
+        
+        logger.info("CouponBuilderLLM : %d coupons (IA=%d, det=%d, final=%d)",
+                     len(final_coupons), len(valid_coupons), len(det_coupons), len(final_coupons))
+        return final_coupons
 
-def _validate_coupon(self, coupon: CouponProposal) -> bool:
-    """Valide qu'un coupon respecte les contraintes de son profil."""
-    profil = coupon.profil_risque
-    constraints = self.PROFIL_CONSTRAINTS.get(profil)
-    if not constraints:
-        return True  # Profil inconnu, on accepte
+        logger.info("CouponBuilderLLM : %d/%d coupons validés", len(valid_coupons), len(coupons_llm))
+        return valid_coupons
 
-    # 1. Nombre de sélections
-    if len(coupon.selections) > constraints["max_selections"]:
-        logger.warning("  %s: %d sélections > max %d", profil, len(coupon.selections), constraints["max_selections"])
-        return False
+    # ------------------------------------------------------------------
+    # Validation des contraintes par profil
+    # ------------------------------------------------------------------
 
-    # 2. Cote combinée max
-    if coupon.cote_combinee > constraints["cote_max"]:
-        logger.warning("  %s: cote %.2f > max %.2f", profil, coupon.cote_combinee, constraints["cote_max"])
-        return False
+    def _validate_coupon(self, coupon: CouponProposal) -> bool:
+        """Valide qu'un coupon respecte les contraintes de son profil."""
+        profil = coupon.profil_risque
+        constraints = self.PROFIL_CONSTRAINTS.get(profil)
+        if not constraints:
+            return True  # Profil inconnu, on accepte
 
-    # 3. Validation individuelle des sélections
-    for sel in coupon.selections:
-        if sel.cote < constraints["cote_min_par_selection"]:
-            logger.warning("  %s: cote %.2f < min %.2f", profil, sel.cote, constraints["cote_min_par_selection"])
+        # 1. Nombre de sélections
+        if len(coupon.selections) > constraints["max_selections"]:
+            logger.warning("  %s: %d sélections > max %d", profil, len(coupon.selections), constraints["max_selections"])
             return False
-        if sel.cote > constraints["cote_max_par_selection"]:
-            logger.warning("  %s: cote %.2f > max par sel %.2f", profil, sel.cote, constraints["cote_max_par_selection"])
-            return False
-        if sel.niveau_confiance_analyse not in constraints["confiance_requise"]:
-            logger.warning("  %s: confiance %s non autorisée", profil, sel.niveau_confiance_analyse)
-            return False
-        if sel.value < constraints["value_min"]:
-            logger.warning("  %s: value %.4f < min %.2f", profil, sel.value, constraints["value_min"])
+
+        # 2. Cote combinée max
+        if coupon.cote_combinee > constraints["cote_max"]:
+            logger.warning("  %s: cote %.2f > max %.2f", profil, coupon.cote_combinee, constraints["cote_max"])
             return False
 
-    # 4. Vérification compétitions distinctes (max 1 par compétition)
-    competitions = set()
-    for sel in coupon.selections:
-        comp = sel.match_id  # Le match_id est au format "ÉquipeA vs ÉquipeB"
-        if comp in competitions:
-            logger.warning("  %s: match en double: %s", profil, comp)
-            return False
-        competitions.add(comp)
+        # 3. Validation individuelle des sélections
+        for sel in coupon.selections:
+            if sel.cote < constraints["cote_min_par_selection"]:
+                logger.warning("  %s: cote %.2f < min %.2f", profil, sel.cote, constraints["cote_min_par_selection"])
+                return False
+            if sel.cote > constraints["cote_max_par_selection"]:
+                logger.warning("  %s: cote %.2f > max par sel %.2f", profil, sel.cote, constraints["cote_max_par_selection"])
+                return False
+            if sel.niveau_confiance_analyse not in constraints["confiance_requise"]:
+                logger.warning("  %s: confiance %s non autorisée", profil, sel.niveau_confiance_analyse)
+                return False
+            if sel.value < constraints["value_min"]:
+                logger.warning("  %s: value %.4f < min %.2f", profil, sel.value, constraints["value_min"])
+                return False
 
-    return True
+        # 4. Vérification compétitions distinctes (max 1 par compétition)
+        competitions = set()
+        for sel in coupon.selections:
+            comp = sel.match_id
+            if comp in competitions:
+                logger.warning("  %s: match en double: %s", profil, comp)
+                return False
+            competitions.add(comp)
+
+        return True
 
     # ------------------------------------------------------------------
     # Construction de l'entrée LLM
@@ -498,10 +607,11 @@ def _validate_coupon(self, coupon: CouponProposal) -> bool:
         competition_map: dict[str, str],
     ) -> dict:
         """Construit le JSON d'entrée pour le LLM Coupon Builder."""
-        # Liste des opportunités avec leur justification
         opportunites_llm = []
         for opp in opportunities:
-            # Chercher la justification dans les analyses
+            # Skip marchés exotiques exclus
+            if opp.marche in EXCLUDED_MARKETS:
+                continue
             justification = ""
             match_analyses = analyses_par_match.get(opp.match_id, {})
             multi_list = match_analyses.get("multi", [])
@@ -524,7 +634,6 @@ def _validate_coupon(self, coupon: CouponProposal) -> bool:
                 "justification_analyste": justification or "(non fournie)",
             })
 
-        # Résumé des analyses 1X2 par match
         resumes_matchs = {}
         for match_name, analyses in analyses_par_match.items():
             a1x2 = analyses.get("1x2", {})
@@ -539,12 +648,21 @@ def _validate_coupon(self, coupon: CouponProposal) -> bool:
                     "resume": a1x2.get("justification", "")[:200],
                 }
 
+        contexte = {
+            "total_opportunites": len(opportunites_llm),
+            "nombre_matchs": len(resumes_matchs),
+            "regle": "1 sélection par match par coupon. Max 1 par compétition.",
+        }
+        # Ajouter l'objectif de cote si configuré
+        if getattr(self, '_target_enabled', False):
+            contexte["cote_cible"] = getattr(self, '_target_cote', 5.0)
+            contexte["cote_cible_note"] = (
+                f"Objectif de cote combinée : ~{self._target_cote}. "
+                "Essaie de composer des coupons dont la cote combinée s'approche de cet objectif."
+            )
+        
         return {
-            "contexte": {
-                "total_opportunites": len(opportunites_llm),
-                "nombre_matchs": len(resumes_matchs),
-                "regle": "1 sélection par match par coupon",
-            },
+            "contexte": contexte,
             "opportunites": opportunites_llm,
             "analyses_matchs": resumes_matchs,
         }
@@ -572,7 +690,6 @@ def _validate_coupon(self, coupon: CouponProposal) -> bool:
         if not isinstance(coupons_data, list):
             return []
 
-        # Indexer les opportunités par (match, marche, selection)
         opp_index: dict[tuple, Opportunity] = {}
         for opp in opportunities:
             key = (opp.match_id, opp.marche, opp.selection)
@@ -584,17 +701,63 @@ def _validate_coupon(self, coupon: CouponProposal) -> bool:
             selections_raw = cd.get("selections", [])
 
             matched_opps: list[Opportunity] = []
+            used_matches: set = set()
             for sel in selections_raw:
-                key = (sel.get("match", ""), sel.get("marche", ""), sel.get("selection", ""))
+                llm_match = sel.get("match", "")
+                llm_marche = sel.get("marche", "")
+                llm_sel = sel.get("selection", "")
+                
+                # 1. Correspondance exacte (match, marche, selection)
+                key = (llm_match, llm_marche, llm_sel)
                 opp = opp_index.get(key)
+                
+                # 2. Fuzzy match sur la sélection
+                if not opp:
+                    for (m, mk, s), o in opp_index.items():
+                        if m == llm_match and mk == llm_marche:
+                            # Vérifier si les sélections sont similaires
+                            s_clean = s.lower().replace(" ", "").replace("_", "").replace(".", "")
+                            llm_clean = llm_sel.lower().replace(" ", "").replace("_", "").replace(".", "")
+                            if s_clean in llm_clean or llm_clean in s_clean or s_clean[:10] == llm_clean[:10]:
+                                opp = o
+                                logger.debug("Fuzzy match: %s -> %s", llm_sel, s)
+                                break
+                
+                # 3. Match + marché uniquement (prendre la meilleure value)
+                if not opp and llm_match and llm_marche:
+                    candidates = [
+                        o for (m, mk, s), o in opp_index.items()
+                        if m == llm_match and mk == llm_marche
+                        and m not in used_matches
+                    ]
+                    if candidates:
+                        opp = max(candidates, key=lambda o: o.value)
+                        logger.debug("Match+marche fallback: %s/%s -> %s @%.2f", 
+                                   llm_match, llm_marche, opp.selection, opp.cote)
+                
+                # 4. Match seul (dernier recours) - meilleure value
+                if not opp and llm_match and llm_match not in used_matches:
+                    candidates = [o for o in opportunities if o.match_id == llm_match and o.match_id not in used_matches]
+                    if candidates:
+                        opp = max(candidates, key=lambda o: o.value)
+                        logger.warning("Match-only fallback: %s -> %s @%.2f", llm_match, opp.selection, opp.cote)
+                
+                # Rejeter les sélections sur marchés exclus (hallucination LLM)
+                if llm_marche in EXCLUDED_MARKETS:
+                    logger.warning("Builder REJECTED excluded market: %s/%s", llm_marche, llm_sel[:30])
+                    continue
                 if opp:
+                    # Vérifier que l'opportunité matchée n'est pas sur un marché exclu
+                    if opp.marche in EXCLUDED_MARKETS:
+                        logger.warning("Builder REJECTED matched excluded: %s/%s", opp.marche, opp.selection)
+                        continue
                     matched_opps.append(opp)
+                    used_matches.add(opp.match_id)
+                    logger.debug("Builder matched: %s/%s/%s -> cote=%.2f", 
+                               llm_match[:30], llm_marche, llm_sel[:30], opp.cote)
                 else:
-                    # Chercher par match seul (fallback)
-                    for o in opportunities:
-                        if o.match_id == sel.get("match", ""):
-                            matched_opps.append(o)
-                            break
+                    logger.warning("Builder FAILED to match: match=%s marche=%s sel=%s", 
+                                 llm_match[:30], llm_marche, llm_sel[:30])
 
             if matched_opps:
                 coupon = self._build_coupon(profil, matched_opps)

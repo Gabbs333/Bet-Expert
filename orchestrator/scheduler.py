@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Optional
 from agents.analyste_multi_marches import AnalysteMultiMarchesAgent
 from agents.analyste_principal import AnalystePrincipalAgent
 from agents.extraction_vision import VisionExtractionAgent
+from agents.web_research import WebResearchAgent
 from agents.schemas import (
     AnalysteMultiOutput,
     AnalystePrincipalOutput,
@@ -29,6 +30,7 @@ from config.llm_provider import BaseLLMProvider, get_llm_provider
 from config.loader import Config
 from coupon_builder.builder import CouponBuilder, CouponProposal
 from enrichment.external_sources import EnrichedMatchData, EnrichmentAgent
+from extraction_validator import ExtractionValidator
 from ingestion.entity_matching import EntityMatcher, EntityMatchResult
 from integrity.risk_scoring import IntegrityResult, IntegrityScorer
 
@@ -92,6 +94,9 @@ class Orchestrator:
         self.config = config or Config()
         self.provider = provider or get_llm_provider(self.config)
 
+        # Suivi de progression pour le frontend
+        self._progress: Dict[str, Any] = {"processed": 0, "total": 0, "status": "idle", "cycle_id": ""}
+
         # Provider vision distinct (Claude recommandé pour la lecture d'image)
         vision_provider_name = self.config.get("llm", "provider_vision", default=None)
         if vision_provider_name == "hf":
@@ -110,19 +115,30 @@ class Orchestrator:
             self.vision_provider = self.provider
 
         # Agents
-        self.vision_agent = VisionExtractionAgent(self.vision_provider)
+        self.vision_agent = VisionExtractionAgent(self.vision_provider, classifier_provider=self.provider)
         self.analyste_1x2 = AnalystePrincipalAgent(self.provider)
         self.analyste_multi = AnalysteMultiMarchesAgent(self.provider, self.config)
 
-        # Modules métier
+        # Modules metier
         self.entity_matcher = EntityMatcher(self.config)
-        self.enrichment_agent = self._init_enrichment()
+        self._enrichment_agent = None  # Lazy init (evite de bloquer l'extraction)
         self.integrity_scorer = IntegrityScorer(self.config)
         self.value_calculator = ValueCalculator(self.config)
         self.coupon_builder = CouponBuilder(self.config)
+        self.extraction_validator = ExtractionValidator()
+
+        # Agent de recherche web (DeepSeek pour synthèse)
+        self.web_research = WebResearchAgent(self.provider)
 
         self._matches: Dict[str, PipelineMatch] = {}
         self._competition_map: Dict[str, str] = {}  # match_id → competition
+
+    @property
+    def enrichment_agent(self) -> EnrichmentAgent:
+        """Accès lazy à l'agent d'enrichissement (évite de bloquer l'extraction)."""
+        if self._enrichment_agent is None:
+            self._enrichment_agent = self._init_enrichment()
+        return self._enrichment_agent
 
     @staticmethod
     def _init_enrichment() -> EnrichmentAgent:
@@ -156,12 +172,15 @@ class Orchestrator:
         logger.info("Enrichissement : Sofascore activé (primaire)")
         logger.info("Enrichissement : StatsBomb (xG) activé")
 
-        # FBref via soccerdata (xG avancé — peut être bloqué par Cloudflare)
-        try:
-            sources.append(FBrefSource())
-            logger.info("Enrichissement : FBref (xG) activé")
-        except Exception as e:
-            logger.info("Enrichissement : FBref indisponible (%s)", e)
+        # FBref via soccerdata (xG avancé — désactivé car bloque l'import)
+        # L'import de soccerdata peut bloquer indéfiniment à cause de
+        # dépendances lourdes (lxml, pandas). Réactivé quand stable.
+        # try:
+        #     sources.append(FBrefSource())
+        #     logger.info("Enrichissement : FBref (xG) activé")
+        # except Exception as e:
+        #     logger.info("Enrichissement : FBref indisponible (%s)", e)
+        logger.info("Enrichissement : FBref désactivé (import soccerdata bloquant)")
 
         # Football-Data.org (gratuit, 10 req/min)
         if os.getenv("FOOTBALLDATA_API_KEY"):
@@ -195,8 +214,13 @@ class Orchestrator:
 
         return EnrichmentAgent(sources=sources)
 
+    @property
+    def progress(self) -> Dict[str, Any]:
+        """Progression de l'extraction en cours (pour le frontend)."""
+        return dict(self._progress)
+
     # ==================================================================
-    # Point d'entrée principal
+    # Point d'entree principal
     # ==================================================================
 
     async def process_captures(
@@ -213,8 +237,15 @@ class Orchestrator:
             cycle_id: Identifiant du cycle.
             extract_only: Si True, s'arrête après extraction (pas d'enrichissement).
         """
-        logger.info("=== Démarrage pipeline cycle=%s, %d captures ===", cycle_id, len(image_paths))
+        logger.info("=== Demarrage pipeline cycle=%s, %d captures ===", cycle_id, len(image_paths))
         result = PipelineResult(cycle_id=cycle_id)
+
+        # Nettoyer les matches du cycle precedent (le frontend envoie reset=true pour nouveau cycle)
+        self._matches.clear()
+        self._competition_map.clear()
+
+        # Initialiser le suivi de progression
+        self._progress = {"processed": 0, "total": len(image_paths), "status": "extracting", "cycle_id": cycle_id}
 
         # Étape 1 : Extraction vision
         await self._step_extraction(image_paths)
@@ -225,7 +256,8 @@ class Orchestrator:
         if extract_only:
             result.matches = list(self._matches.values())
             result.stats = self._compute_stats(result)
-            logger.info("=== Extraction seule terminée : %d matchs ===", len(result.matches))
+            self._progress["status"] = "done"
+            logger.info("=== Extraction seule terminee : %d matchs ===", len(result.matches))
             return result
 
         # Étape 3-7 : Pipeline complet
@@ -265,11 +297,21 @@ class Orchestrator:
 
         async def _process_one(path: Path) -> None:
             async with semaphore:
-                logger.info("  Début extraction %s", Path(path).name)
+                logger.info("  Debut extraction %s", Path(path).name)
                 items = await self._try_extract_with_fallback(path)
                 if items is None:
-                    logger.warning("  Échec extraction %s", Path(path).name)
+                    logger.warning("  Echec extraction %s", Path(path).name)
+                    async with lock:
+                        self._progress["processed"] += 1
                     return
+
+                # Validation post-classification
+                items = self.extraction_validator.validate(items)
+                needs_review = sum(1 for it in items if it.status == "needs_review")
+                if needs_review:
+                    logger.warning("  %s : %d/%d items a revoir",
+                                   Path(path).name, needs_review, len(items))
+
                 async with lock:
                     for item in items:
                         match_id = self._find_or_create_match(item)
@@ -284,22 +326,65 @@ class Orchestrator:
                         if not match.coup_envoi and item.heure_coup_envoi_texte_brut:
                             match.coup_envoi = item.heure_coup_envoi_texte_brut
                         match.statut = "extrait"
-                    logger.info("  %s : %d sélections", Path(path).name, len(items))
+                    logger.info("  %s : %d selections", Path(path).name, len(items))
+
+                    # Incrementer la progression
+                    self._progress["processed"] += 1
+                    logger.debug("Progress: %d/%d", self._progress["processed"], self._progress["total"])
 
         tasks = [_process_one(Path(p)) for p in image_paths]
         await asyncio.gather(*tasks)
 
+        # Post-traitement : propager la compétition entre items du même match
+        # (l'image d'affiche contient la compétition, pas les images de marchés)
+        self._propagate_competition()
         logger.info("  Total : %d matchs extraits", len(self._matches))
 
+    def _propagate_competition(self) -> None:
+        """Propage la compétition des items qui l'ont vers ceux qui ne l'ont pas.
+
+        Problème : l'image 'affiche du match' contient la compétition (ex: 'Premier League'),
+        mais les images de marchés (1X2, Over/Under, etc.) ne l'ont pas.
+        Cette méthode propage la compétition au sein de chaque match.
+        """
+        for match_id, match in self._matches.items():
+            # Trouver la compétition dans n'importe quel item du match
+            competition = match.competition_brut
+            if not competition:
+                for ext in match.extractions:
+                    if ext.competition_texte_brut:
+                        competition = ext.competition_texte_brut
+                        match.competition_brut = competition
+                        break
+            
+            # Si toujours pas trouvé, chercher dans les items bruts
+            if not competition:
+                for ext in match.extractions:
+                    comp = ext.competition_texte_brut
+                    if comp and comp not in ("None", "null", ""):
+                        competition = comp
+                        match.competition_brut = competition
+                        break
+            
+            # Propager à tous les items
+            if competition and competition not in ("None", "null", ""):
+                for ext in match.extractions:
+                    if not ext.competition_texte_brut or ext.competition_texte_brut in ("None", "null", ""):
+                        ext.competition_texte_brut = competition
+                logger.debug("  Competition propagated: %s -> %d items", competition, len(match.extractions))
+
     async def _try_extract_with_fallback(self, path: Path):
-        """Tente l'extraction avec timeout court."""
+        """Extraction simple (v11 canonique) — mono-modele, pas de cross-ref destructif."""
         try:
-            items = await self.vision_agent.extract_from_image(path)
+            items = await self.vision_agent.extract_simple(
+                path, model="meta/llama-3.2-11b-vision-instruct"
+            )
             if items:
+                logger.info("  %s : %d selections extraites", Path(path).name, len(items))
                 return items
-            logger.warning("  Aucune sélection extraite de %s", Path(path).name)
+            logger.warning("  Aucune selection extraite de %s", Path(path).name)
         except asyncio.TimeoutError:
-            logger.error("  ⏰ TIMEOUT extraction %s (90s)", Path(path).name)
+            logger.error("  ⏰ TIMEOUT extraction %s (180s)", Path(path).name)
         except Exception as e:
             logger.error("  ❌ Erreur extraction %s : %s", Path(path).name, str(e)[:150])
         return None
@@ -343,24 +428,46 @@ class Orchestrator:
                 continue
 
             try:
-                # Aspect 1 : données match
+                # Aspect 1 : données match via sources API
                 data = await self.enrichment_agent.enrich_match_full(
                     equipe_domicile=match.equipe_domicile_brut,
                     equipe_exterieur=match.equipe_exterieur_brut,
                     competition=match.competition_brut or "",
-                    joueurs_a_verifier=[
-                        ext.selection for ext in match.extractions if ext.marche == "buteur"
-                    ]
-                    if any(ext.marche == "buteur" for ext in match.extractions)
-                    else None,
                 )
                 data.match_id = match_id
+
+                # Aspect 2 : Recherche web (DeepSeek synthétise)
+                try:
+                    web_info = await self.web_research.research_match(
+                        equipe_domicile=match.equipe_domicile_brut,
+                        equipe_exterieur=match.equipe_exterieur_brut,
+                        competition=match.competition_brut or "",
+                    )
+                    if web_info:
+                        # Stocker les résultats de recherche web
+                        data.web_research = {
+                            k: v for k, v in web_info.items()
+                            if not k.startswith("_")
+                        }
+                        # Fusionner les infos clés
+                        if web_info.get("enjeu_match"):
+                            data.enjeu = data.enjeu or web_info["enjeu_match"]
+                        if web_info.get("blessures_absents"):
+                            for b in web_info.get("blessures_absents", []):
+                                if b not in data.effectif_domicile.blessures:
+                                    data.effectif_domicile.blessures.append(b)
+                        if web_info.get("forme_domicile") and not data.forme_domicile.derniers_matchs:
+                            data.donnees_manquantes.append("forme web uniquement")
+                        logger.info("  Web research: %d snippets", web_info.get("_raw_snippets", 0))
+                except Exception as e:
+                    logger.debug("Web research: %s", e)
+
                 match.enriched_data = data
                 logger.info(
                     "  Enrichi [%s] via %s : %s",
                     match_id[:8],
                     data.source,
-                    data.enjeu,
+                    data.enjeu or "-",
                 )
             except Exception as e:
                 logger.error("  Erreur enrichissement [%s] : %s", match_id[:8], e)
@@ -494,22 +601,86 @@ class Orchestrator:
     # ==================================================================
 
     def _find_or_create_match(self, item: ExtractionVisionItem) -> str:
-        """Trouve un match existant ou en crée un nouveau."""
-        # Identifier un match par le couple d'équipes
+        """Trouve un match existant (fuzzy) ou en crée un nouveau.
+        
+        Utilise rapidfuzz + word-by-word matching pour le matching fuzzy.
+        Gère les variations OCR : abréviations, casse, accents.
+        """
+        dom = (item.equipe_domicile_texte_brut or "").strip()
+        ext = (item.equipe_exterieure_texte_brut or "").strip()
+        if not dom or not ext:
+            import uuid
+            match_id = str(uuid.uuid4())[:8]
+            self._matches[match_id] = PipelineMatch(match_id=match_id)
+            return match_id
+        
+        try:
+            from rapidfuzz import fuzz
+            _has_fuzz = True
+        except ImportError:
+            _has_fuzz = False
+        
+        def _names_match(a: str, b: str) -> bool:
+            a = a.lower().strip()
+            b = b.lower().strip()
+            if not a or not b:
+                return False
+            if a == b:
+                return True
+            if a in b or b in a:
+                return True
+            # First 4 chars (ex: "Man Utd" vs "Manchester Utd" -> both start with "man ")
+            if len(a) >= 4 and len(b) >= 4 and a[:4] == b[:4]:
+                return True
+            # Word-by-word: chaque mot du nom le plus court doit matcher un mot de l'autre
+            a_words = a.split()
+            b_words = b.split()
+            if a_words and b_words:
+                shorter, longer = (a_words, b_words) if len(a_words) <= len(b_words) else (b_words, a_words)
+                word_matches = 0
+                for sw in shorter:
+                    if len(sw) <= 2:  # Ignorer les mots très courts (FC, AS, etc.)
+                        word_matches += 1
+                        continue
+                    for lw in longer:
+                        if sw in lw or lw in sw:
+                            word_matches += 1
+                            break
+                        elif len(sw) >= 3 and len(lw) >= 3 and sw[:3] == lw[:3]:
+                            word_matches += 1
+                            break
+                # Au moins 60% des mots significatifs matchent
+                if word_matches >= max(1, len(shorter) * 0.5):
+                    return True
+            # rapidfuzz
+            if _has_fuzz:
+                if fuzz.token_sort_ratio(a, b) >= 80:
+                    return True
+                if fuzz.partial_ratio(a, b) >= 85:
+                    return True
+                if fuzz.token_set_ratio(a, b) >= 72:
+                    return True
+                t = 75 if min(len(a), len(b)) <= 8 else 62
+                if fuzz.ratio(a, b) >= t:
+                    return True
+            return False
+        
         for mid, match in self._matches.items():
-            if (
-                match.equipe_domicile_brut == item.equipe_domicile_texte_brut
-                and match.equipe_exterieur_brut == item.equipe_exterieure_texte_brut
-            ):
+            m_dom = (match.equipe_domicile_brut or "").strip()
+            m_ext = (match.equipe_exterieur_brut or "").strip()
+            if not m_dom or not m_ext:
+                continue
+            if _names_match(dom, m_dom) and _names_match(ext, m_ext):
+                if len(dom) > len(match.equipe_domicile_brut or ""):
+                    match.equipe_domicile_brut = dom
+                if len(ext) > len(match.equipe_exterieur_brut or ""):
+                    match.equipe_exterieur_brut = ext
                 return mid
 
-        # Nouveau match
         import uuid
-
         match_id = str(uuid.uuid4())[:8]
         self._matches[match_id] = PipelineMatch(match_id=match_id)
         return match_id
-
     def _build_match_context(self, match: PipelineMatch) -> Dict[str, Any]:
         """Construit le contexte pour l'analyse 1X2 à partir des données enrichies."""
         # Utiliser les données enrichies si disponibles

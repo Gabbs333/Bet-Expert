@@ -44,7 +44,13 @@ class NewsEnrichmentSource(DataSource):
     BASE_URL = "https://news.google.com"
 
     def __init__(self) -> None:
-        self._client = httpx.AsyncClient(timeout=20, follow_redirects=True)
+        self._client: httpx.AsyncClient | None = None  # Créé à la demande
+
+    def _get_client(self) -> httpx.AsyncClient:
+        """Retourne le client HTTP (création lazy, évite de binder au mauvais event loop)."""
+        if self._client is None:
+            self._client = httpx.AsyncClient(timeout=20, follow_redirects=True)
+        return self._client
 
     @property
     def source_name(self) -> str:
@@ -135,7 +141,7 @@ class NewsEnrichmentSource(DataSource):
         """Recherche Google News et extrait les snippets."""
         try:
             url = f"{self.BASE_URL}/search?q={quote_plus(query)}&hl=fr&gl=FR&ceid=FR:fr"
-            resp = await self._client.get(
+            resp = await self._get_client().get(
                 url,
                 headers={
                     "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"
@@ -234,4 +240,6 @@ Retourne UNIQUEMENT un objet JSON avec ces champs (laisse vide si non mentionné
             return None
 
     async def close(self) -> None:
-        await self._client.aclose()
+        if self._client is not None:
+            await self._client.aclose()
+            self._client = None

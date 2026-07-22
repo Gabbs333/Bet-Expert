@@ -149,6 +149,17 @@ class EnrichedMatchData:
     joueurs_domicile: list[PlayerContext] = field(default_factory=list)
     joueurs_exterieur: list[PlayerContext] = field(default_factory=list)
 
+    # Kalshi — marchés prédictifs (sentiment du marché)
+    kalshi_predictions: dict[str, float] = field(default_factory=dict)  # ex: {"victoire_domicile": 0.65}
+    kalshi_volume: float = 0.0  # Volume d'échange sur le marché
+
+    # Odds-API — comparaison multi-bookmakers
+    odds_comparison: dict[str, dict[str, float]] = field(default_factory=dict)  # ex: {"1x2": {"betpawa": 1.85, "betway": 1.90}}
+    market_margins: dict[str, float] = field(default_factory=dict)  # ex: {"1x2": 0.05}
+
+    # Web Research — recherche dynamique
+    web_research: dict[str, Any] = field(default_factory=dict)
+
     source: str = ""
     donnees_manquantes: list[str] = field(default_factory=list)
     complete: bool = False
@@ -159,25 +170,55 @@ class EnrichedMatchData:
 
     def to_analyst_input(self) -> dict[str, Any]:
         """Convertit au format attendu par l'agent analyste 1X2 (spec 6.2)."""
-        # Déterminer si les données sont suffisantes
+        # Déterminer si les données sont suffisantes (APIs + web + Kalshi)
         has_form = bool(self.forme_domicile.derniers_matchs or self.forme_exterieur.derniers_matchs)
         has_h2h = bool(self.h2h)
-        data_quality = "bonne" if has_form and has_h2h else ("partielle" if has_form or has_h2h else "pauvre")
+        has_web = bool(self.web_research)
+        has_kalshi = bool(self.kalshi_predictions)
+        has_odds = bool(self.odds_comparison)
+        
+        if has_form and has_h2h:
+            data_quality = "bonne"
+        elif has_form or has_h2h or (has_web and has_kalshi):
+            data_quality = "partielle"
+        else:
+            data_quality = "pauvre"
         
         note_connaissances = ""
-        if data_quality == "pauvre":
+        if data_quality == "bonne":
+            sources = ["forme", "H2H"]
+            if has_web: sources.append("recherche web")
+            if has_kalshi: sources.append("Kalshi")
             note_connaissances = (
-                "⚠️ Les données d'enrichissement sont absentes. "
-                "Utilise TES PROPRES CONNAISSANCES INTERNES du football pour estimer "
-                "les forces en présence (effectifs, style, dynamique récente, "
-                "confrontations historiques). Indique dans donnees_manquantes que "
-                "l'estimation repose sur tes connaissances."
+                f"✅ Données complètes disponibles ({', '.join(sources)}). "
+                "Confronte ta connaissance interne avec ces données. "
+                "Ajuste tes estimations si les données récentes le justifient."
             )
         elif data_quality == "partielle":
+            sources = []
+            if has_form: sources.append("forme")
+            if has_web: sources.append("recherche web")
+            if has_kalshi: sources.append("Kalshi")
+            if has_odds: sources.append("cotes")
             note_connaissances = (
-                "ℹ️ Données partielles — complète avec tes connaissances du football "
-                "si nécessaire."
+                f"📊 Données partielles ({', '.join(sources)}). "
+                "UTILISE TA CONNAISSANCE INTERNE comme base, "
+                "puis ajuste avec les données disponibles."
             )
+        else:
+            if has_web:
+                note_connaissances = (
+                    "🔍 Peu de données API, mais recherche web disponible. "
+                    "UTILISE TA CONNAISSANCE INTERNE DU FOOTBALL comme socle. "
+                    "Les infos web (blessures, enjeu) viennent AFFINER ton analyse."
+                )
+            else:
+                note_connaissances = (
+                    "🧠 Aucune donnée externe disponible. "
+                    "UTILISE EXCLUSIVEMENT TA CONNAISSANCE INTERNE DU FOOTBALL. "
+                    "Tu connais ces équipes, leur niveau, leur style. Fais confiance à ton expertise. "
+                    "Indique 'estimation basée sur connaissances internes' dans donnees_manquantes."
+                )
         
         return {
             "match_id": self.match_id,
@@ -283,6 +324,16 @@ class EnrichedMatchData:
             }
             if self.arbitre.nom
             else {},
+            # ----- Marchés prédictifs (Kalshi) -----
+            "kalshi": {
+                "predictions": self.kalshi_predictions,
+                "volume_echange": self.kalshi_volume,
+            } if self.kalshi_predictions else None,
+            # ----- Comparaison cotes (Odds-API) -----
+            "odds_comparison": self.odds_comparison,
+            "marges_marche": self.market_margins,
+            # ----- Recherche web -----
+            "recherche_web": self.web_research if self.web_research else None,
         }
 
     def to_multi_input(self, marche: str, selection: str) -> dict[str, Any]:
@@ -742,7 +793,7 @@ class APIFootballSource(DataSource):
             resp = await client.get(
                 f"{self._base_url}/fixtures",
                 headers=headers,
-                params={"team": team_id, "season": "2024"},
+                params={"team": team_id, "season": "2025"},
             )
             resp.raise_for_status()
             fixtures = resp.json().get("response", [])
@@ -1805,7 +1856,7 @@ class FootballDataOrgSource(DataSource):
             resp = await client.get(
                 f"{self.BASE_URL}/teams",
                 headers=headers,
-                params={"limit": 50},
+                params={"limit": 500},
             )
             resp.raise_for_status()
             teams = resp.json().get("teams", [])
@@ -1814,8 +1865,8 @@ class FootballDataOrgSource(DataSource):
             best = None
             best_score = 0
             for t in teams:
-                tn = t.get("name", "").lower()
-                sn = t.get("shortName", "").lower()
+                tn = (t.get("name") or "").lower()
+                sn = (t.get("shortName") or "").lower()
                 # Score : nom complet > short name
                 for candidate in [tn, sn]:
                     if name_lower in candidate or candidate in name_lower:
@@ -2133,11 +2184,19 @@ class OddsAPISource(DataSource):
                         home = ev.get("home_team", "").lower()
                         away = ev.get("away_team", "").lower()
                         if equipe_domicile.lower() in home and equipe_exterieur.lower() in away:
-                            for bm in ev.get("bookmakers", [])[:1]:
+                            for bm in ev.get("bookmakers", []):
+                                bk_name = bm.get("title", bm.get("key", "unknown"))
                                 for mkt in bm.get("markets", []):
+                                    mkt_key = mkt.get("key", "h2h")
+                                    if mkt_key not in data.odds_comparison:
+                                        data.odds_comparison[mkt_key] = {}
                                     for out in mkt.get("outcomes", []):
-                                        key = f"odds_{out['name']}".replace(" ", "_")
-                                        data.stats_domicile[key] = out["price"]
+                                        data.odds_comparison[mkt_key][out["name"]] = out["price"]
+                            # Calculer la marge approximative par marché
+                            for mkt_key, odds in data.odds_comparison.items():
+                                if odds:
+                                    implied = sum(1.0/o for o in odds.values())
+                                    data.market_margins[mkt_key] = round(implied - 1.0, 4)
                             data.complete = True
                             break
         except Exception as e:
@@ -2229,10 +2288,32 @@ class FBrefSource(DataSource):
     def __init__(self) -> None:
         self._connected = False
         try:
-            import soccerdata  # noqa: F401
-            self._connected = True
+            import sys
+            if "soccerdata" in sys.modules:
+                self._connected = True
+                return
+            # Tenter l'import avec un timeout (thread) pour éviter de bloquer
+            import threading
+            result = {"done": False, "error": None}
+            def _do_import():
+                try:
+                    import soccerdata  # noqa: F401
+                    result["done"] = True
+                except Exception as e:
+                    result["error"] = str(e)
+            t = threading.Thread(target=_do_import, daemon=True)
+            t.start()
+            t.join(timeout=5)  # 5s max pour l'import
+            if result["done"]:
+                self._connected = True
+            elif t.is_alive():
+                logger.warning("FBref: import soccerdata trop lent (>5s), désactivé")
+            elif result["error"]:
+                logger.warning("FBref: import soccerdata échoué (%s)", result["error"])
         except ImportError:
             pass
+        except Exception as e:
+            logger.warning("FBref: import soccerdata échoué (%s)", e)
 
     @property
     def source_name(self) -> str:
@@ -2568,8 +2649,13 @@ class SofascoreSource(DataSource):
 
                 hs = ev.get("homeScore", {}).get("current", 0) or 0
                 aws = ev.get("awayScore", {}).get("current", 0) or 0
+                # Extraire xG si disponible (Sofascore fournit les stats dans l'événement)
+                home_xg = ev.get("homeScore", {}).get("xG") or ev.get("xG", {}).get("home", 0) or 0
+                away_xg = ev.get("awayScore", {}).get("xG") or ev.get("xG", {}).get("away", 0) or 0
                 gf = hs if is_home else aws
                 ga = aws if is_home else hs
+                xg_for = home_xg if is_home else away_xg
+                xg_against = away_xg if is_home else home_xg
 
                 if gf > ga:
                     resultat = "V"
