@@ -1,0 +1,231 @@
+.bet-market-card {
+  background: #fff;
+  border: 1px solid #d4e8d4;
+  border-radius: 6px;
+  margin-bottom: 12px;
+  overflow: hidden;
+}
+
+.bet-market-title {
+  background: #e8f5e9;
+  padding: 8px 14px;
+  font-weight: 600;
+  font-size: 0.9rem;
+  color: #1a472a;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.bet-combined-badge {
+  background: #ff9800;
+  color: white;
+  font-size: 0.7rem;
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-weight: 500;
+}
+
+.bet-grid {
+  padding: 8px;
+}
+
+.bet-grid-row {
+  display: flex;
+  align-items: stretch;
+  min-height: 36px;
+}
+
+.bet-grid-header {
+  border-bottom: 2px solid #c8e6c9;
+  margin-bottom: 4px;
+}
+
+.bet-row-label {
+  width: 120px;
+  min-width: 120px;
+  padding: 6px 8px;
+  font-size: 0.8rem;
+  color: #666;
+  display: flex;
+  align-items: center;
+}
+
+.bet-col-header {
+  flex: 1;
+  padding: 6px 4px;
+  font-weight: 700;
+  font-size: 0.85rem;
+  text-align: center;
+  color: #1a472a;
+}
+
+.bet-cell {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px;
+  border: 1px solid #e0e0e0;
+  margin: 1px;
+  border-radius: 4px;
+  cursor: pointer;
+  background: #fafafa;
+  transition: background 0.15s;
+  min-width: 80px;
+}
+
+.bet-cell:hover {
+  background: #e8f5e9;
+}
+
+.bet-cell.excluded {
+  opacity: 0.4;
+  background: #f5f5f5;
+}
+
+.bet-cell.empty {
+  background: transparent;
+  border: 1px dashed #ddd;
+  cursor: default;
+}
+
+.bet-toggle {
+  font-size: 0.75rem;
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: #c8e6c9;
+  color: #1a472a;
+  cursor: pointer;
+  flex-shrink: 0;
+  margin-right: 6px;
+}
+
+.bet-toggle:hover {
+  background: #a5d6a7;
+}
+
+.bet-cell.excluded .bet-toggle {
+  background: #e0e0e0;
+  color: #999;
+}
+
+.bet-sel-label {
+  font-size: 0.82rem;
+  color: #333;
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bet-cote-value {
+  font-weight: 700;
+  font-size: 0.9rem;
+  color: #1a472a;
+  min-width: 45px;
+  text-align: right;
+}
+
+.bet-cote-input {
+  width: 60px;
+  font-weight: 700;
+  font-size: 0.9rem;
+  text-align: right;
+  border: 2px solid #4caf50;
+  border-radius: 4px;
+  padding: 2px 4px;
+  outline: none;
+  color: #1a472a;
+}
+
+.bet-cote-input:focus {
+  border-color: #2e7d32;
+}
+
+/* Grille combinee (tableau) */
+.bet-combined-grid-wrapper {
+  padding: 8px;
+  overflow-x: auto;
+}
+
+.bet-combined-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+}
+
+.bet-combined-table th,
+.bet-combined-table td {
+  padding: 4px 6px;
+  text-align: center;
+  border: 1px solid #e0e0e0;
+}
+
+.bet-corner-cell {
+  background: #f5f5f5;
+  width: 100px;
+  min-width: 100px;
+}
+
+.bet-col-header {
+  background: #e8f5e9;
+  color: #1a472a;
+  font-weight: 700;
+  font-size: 0.82rem;
+  padding: 8px 6px !important;
+}
+
+.bet-row-label {
+  background: #f8faf8;
+  color: #555;
+  font-weight: 600;
+  font-size: 0.8rem;
+  text-align: left !important;
+  padding: 8px 10px !important;
+}
+
+.bet-grid-cell {
+  background: #fafafa;
+  padding: 2px !important;
+  min-width: 90px;
+}
+
+.bet-grid-cell .bet-cell {
+  margin: 0;
+  border: none;
+  border-radius: 3px;
+  padding: 6px 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: auto;
+}
+
+.bet-grid-cell .bet-sel-label {
+  display: none;
+}
+
+.bet-empty-cell {
+  color: #ccc;
+  font-size: 0.8rem;
+  background: #fafafa;
+}
+
+/* Flat list pour marches simples */
+.bet-flat-list {
+  padding: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.bet-flat-list .bet-cell {
+  flex: 0 0 auto;
+  min-width: 140px;
+}
