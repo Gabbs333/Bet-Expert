@@ -240,9 +240,10 @@ class Orchestrator:
         logger.info("=== Demarrage pipeline cycle=%s, %d captures ===", cycle_id, len(image_paths))
         result = PipelineResult(cycle_id=cycle_id)
 
-        # Nettoyer les matches du cycle precedent (le frontend envoie reset=true pour nouveau cycle)
+        # Nettoyer les matches du cycle precedent
         self._matches.clear()
         self._competition_map.clear()
+        logger.info("State cleared: %d matches reset", len(self._matches))
 
         # Initialiser le suivi de progression
         self._progress = {"processed": 0, "total": len(image_paths), "status": "extracting", "cycle_id": cycle_id}
@@ -366,7 +367,20 @@ class Orchestrator:
                         match.competition_brut = competition
                         break
             
-            # Propager à tous les items
+            # Propager a tous les items
+            if competition and competition not in ("None", "null", ""):
+                # Nettoyer: competition = nom d'equipe -> effacer
+                dom_l = (match.equipe_domicile_brut or "").lower().strip()
+                ext_l = (match.equipe_exterieur_brut or "").lower().strip()
+                comp_l = competition.lower().strip()
+                if " vs " in comp_l or comp_l == dom_l or comp_l == ext_l:
+                    competition = ""
+                    match.competition_brut = ""
+                elif dom_l and (comp_l in dom_l or dom_l in comp_l):
+                    if len(comp_l) >= len(dom_l) * 0.7:
+                        competition = ""
+                        match.competition_brut = ""
+            
             if competition and competition not in ("None", "null", ""):
                 for ext in match.extractions:
                     if not ext.competition_texte_brut or ext.competition_texte_brut in ("None", "null", ""):
@@ -627,41 +641,37 @@ class Orchestrator:
                 return False
             if a == b:
                 return True
-            if a in b or b in a:
+            # Un seul est dans l'autre ET le plus court fait au moins 5 caracteres
+            # (evite "City" dans "Manchester City" qui matcherait avec "Leicester City")
+            if len(a) >= 5 and len(b) >= 5:
+                if a in b or b in a:
+                    return True
+            # First 6 chars identiques (ex: "Manche" matches "Manchester" mais pas "Arsen"->"Arsenal Tula")
+            if len(a) >= 6 and len(b) >= 6 and a[:6] == b[:6]:
                 return True
-            # First 4 chars (ex: "Man Utd" vs "Manchester Utd" -> both start with "man ")
-            if len(a) >= 4 and len(b) >= 4 and a[:4] == b[:4]:
-                return True
-            # Word-by-word: chaque mot du nom le plus court doit matcher un mot de l'autre
+            # Word-by-word: au moins 2 mots significatifs doivent matcher
             a_words = a.split()
             b_words = b.split()
-            if a_words and b_words:
+            if len(a_words) >= 2 and len(b_words) >= 2:
                 shorter, longer = (a_words, b_words) if len(a_words) <= len(b_words) else (b_words, a_words)
                 word_matches = 0
-                for sw in shorter:
-                    if len(sw) <= 2:  # Ignorer les mots très courts (FC, AS, etc.)
-                        word_matches += 1
-                        continue
+                significant_short = [w for w in shorter if len(w) > 2]
+                for sw in significant_short:
                     for lw in longer:
-                        if sw in lw or lw in sw:
+                        if sw == lw or (len(sw) >= 4 and len(lw) >= 4 and (sw in lw or lw in sw)):
                             word_matches += 1
                             break
-                        elif len(sw) >= 3 and len(lw) >= 3 and sw[:3] == lw[:3]:
-                            word_matches += 1
-                            break
-                # Au moins 60% des mots significatifs matchent
-                if word_matches >= max(1, len(shorter) * 0.5):
+                if len(significant_short) >= 2 and word_matches >= len(significant_short) * 0.7:
                     return True
-            # rapidfuzz
+            # rapidfuzz avec seuil eleve
             if _has_fuzz:
-                if fuzz.token_sort_ratio(a, b) >= 80:
+                if fuzz.token_sort_ratio(a, b) >= 85:
                     return True
-                if fuzz.partial_ratio(a, b) >= 85:
+                if fuzz.partial_ratio(a, b) >= 90:
                     return True
-                if fuzz.token_set_ratio(a, b) >= 72:
+                if fuzz.token_set_ratio(a, b) >= 80:
                     return True
-                t = 75 if min(len(a), len(b)) <= 8 else 62
-                if fuzz.ratio(a, b) >= t:
+                if min(len(a), len(b)) > 6 and fuzz.ratio(a, b) >= 80:
                     return True
             return False
         
@@ -675,11 +685,13 @@ class Orchestrator:
                     match.equipe_domicile_brut = dom
                 if len(ext) > len(match.equipe_exterieur_brut or ""):
                     match.equipe_exterieur_brut = ext
+                logger.debug("Fusion match: %s vs %s -> %s", dom, ext, mid[:8])
                 return mid
 
         import uuid
         match_id = str(uuid.uuid4())[:8]
         self._matches[match_id] = PipelineMatch(match_id=match_id)
+        logger.debug("Nouveau match: %s vs %s -> %s", dom, ext, match_id[:8])
         return match_id
     def _build_match_context(self, match: PipelineMatch) -> Dict[str, Any]:
         """Construit le contexte pour l'analyse 1X2 à partir des données enrichies."""

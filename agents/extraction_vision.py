@@ -3,8 +3,9 @@
 Utilise le provider LLM vision (NVIDIA/Llama) pour extraire les donnees
 structurees des captures via parsing multi-format.
 
-v16 : Ajout du pipeline deux etapes (raw_lines Llama -> classification DeepSeek)
-pour mieux gerer les marches combines.
+v21 : Pipeline deux etapes optimise — Llama Vision (canonique) -> DeepSeek (normalisation).
+Prompt Llama enrichi avec le langage visuel BetPawa (UI_PRINCIPLES.md).
+Le parser est la source de verite, DeepSeek normalise uniquement.
 
 Reference : UI_PRINCIPLES.md, SPEC_TECHNIQUE_v5.md
 """
@@ -36,13 +37,20 @@ FORBIDDEN_SECTIONS = {
     "composition", "joueurs",
 }
 
-# En-tetes de colonnes typiques BetPawa
-KNOWN_COLUMN_HEADERS = {"1", "x", "2", "1x", "12", "x2", "oui", "non", "yes", "no",
-                         "over", "under", "home", "draw", "away"}
+# Mots-cles de competition (a ne pas traiter comme titres de marche)
+COMPETITION_KEYWORDS = {
+    "league", "liga", "serie", "bundesliga", "championship",
+    "premier", "division", "cup", "coupe", "super", "ligue",
+    "europa", "champions", "conference", "world", "nation",
+    "calcio", "eredivisie", "primeira", "trophy", "shield",
+}
+
+# Separateurs indiquant un marche combine
+COMBINED_SEPARATORS = (" et ", " & ", " and ", " + ", " / ")
 
 
 class VisionExtractionAgent(BaseAgent):
-    """Agent d'extraction vision — multi-format parser + pipeline deux etapes (v16)."""
+    """Agent d'extraction vision — pipeline deux etapes v21."""
 
     PROMPT_FILE = "extraction_vision.md"
 
@@ -51,11 +59,10 @@ class VisionExtractionAgent(BaseAgent):
         super().__init__(provider, version)
         self._system_prompt = self._load_prompt()
         self._classifier_provider = classifier_provider
-        self._classification_agent = None  # Lazy init
+        self._classification_agent = None
 
     @property
     def classification_agent(self):
-        """Acces lazy au ClassificationAgent (evite import circulaire)."""
         if self._classification_agent is None and self._classifier_provider is not None:
             from agents.classification_agent import ClassificationAgent
             self._classification_agent = ClassificationAgent(self._classifier_provider)
@@ -68,43 +75,88 @@ class VisionExtractionAgent(BaseAgent):
     async def extract_simple(
         self, image: bytes | str | Path, *, model: str | None = None,
     ) -> list[ExtractionVisionItem]:
-        """Extraction v19 : segmentation visuelle (market_blocks) -> classification DeepSeek."""
-        logger.info("Extraction v19 (market_blocks)")
+        """Extraction v21 : Llama Vision (canonique) -> parsing -> normalisation DeepSeek.
 
-        segmentation = await self._segment_image(image, model=model)
+        Etape 1 : Llama Vision extrait le texte canonique
+        Etape 2 : le parser transforme ce texte en ExtractionVisionItem
+        Etape 3 : DeepSeek normalise les noms de marches (non destructif)
+        """
+        logger.info("Extraction v21 (canonique + normalisation)")
 
-        if segmentation and segmentation.market_blocks:
-            if self.classification_agent is not None:
-                try:
-                    items = await self.classification_agent.classify_from_segmentation(segmentation)
-                    if items:
-                        logger.info("Pipeline v19: %d items", len(items))
-                        return items
-                except Exception as e:
-                    logger.warning("Classification echouee, fallback: %s", e)
-            else:
-                logger.info("Pas de classifier, fallback legacy")
-        else:
-            logger.info("Segmentation vide, fallback legacy")
+        image = self._resize_if_needed(image)
+        canonical_text = await self._run_llama_vision(image, model=model)
+        if not canonical_text:
+            logger.warning("Llama n'a rien extrait")
+            return []
 
-        return await self._extract_legacy(image, model=model)
+        logger.info("Llama output: %d chars", len(canonical_text))
+
+        items = self._parse_canonical(canonical_text)
+        if not items:
+            logger.warning("Parsing canonical: 0 items")
+            return []
+
+        logger.info("Parsing: %d items bruts", len(items))
+
+        # Post-traitement: fusionner les marches combines eclates
+        items = self._merge_split_combined_markets(items)
+        logger.info("Apres merge: %d items", len(items))
+
+        # Etape 3 : Normalisation DeepSeek (optionnelle, non destructive)
+        if self.classification_agent is not None and len(items) > 0:
+            try:
+                normalized = await self.classification_agent.classify_from_canonical(
+                    canonical_text, items
+                )
+                if normalized and len(normalized) >= len(items) * 0.7:
+                    items = self._merge_normalizations(items, normalized)
+                    logger.info("DeepSeek normalisation: %d items final", len(items))
+                else:
+                    logger.info(
+                        "DeepSeek a produit moins d'items (%d vs %d), on garde le parsing",
+                        len(normalized) if normalized else 0, len(items),
+                    )
+            except Exception as e:
+                logger.warning("Normalisation DeepSeek echouee, on garde le parsing: %s", e)
+
+        return items
+
+    async def _run_llama_vision(
+        self, image: bytes, *, model: str | None = None,
+    ) -> str:
+        system_prompt = (
+            "You are an expert betting odds grid OCR. "
+            "Extract ALL data exactly as instructed. No markdown, no explanations."
+        )
+        user_text = self._system_prompt
+        try:
+            response = await asyncio.wait_for(
+                self.provider.generate_vision(
+                    system_prompt=system_prompt, user_text=user_text,
+                    images=[image], model=model, max_tokens=6000,
+                ), timeout=180,
+            )
+            return response.content.strip()
+        except asyncio.TimeoutError:
+            logger.error("Timeout Llama Vision (180s)")
+            return ""
+        except Exception as e:
+            logger.error("Echec Llama Vision: %s", e)
+            return ""
 
     # ------------------------------------------------------------------
-    # Parser principal — essaie 3 strategies
+    # Parser principal
     # ------------------------------------------------------------------
 
     def _parse_canonical(self, raw_output: str) -> list[ExtractionVisionItem]:
-        # 1. JSON
-        items = self._parse_json(raw_output)
-        if items:
-            logger.info("JSON: %d items", len(items))
-            return items
-        # 2. Grille V5
         items = self._parse_grid_v5(raw_output)
         if items:
             logger.info("Grille V5: %d items", len(items))
             return items
-        # 3. Markdown intelligent
+        items = self._parse_json(raw_output)
+        if items:
+            logger.info("JSON: %d items", len(items))
+            return items
         items = self._parse_markdown_smart(raw_output)
         logger.info("Markdown: %d items", len(items))
         return items
@@ -125,12 +177,10 @@ class VisionExtractionAgent(BaseAgent):
             data = [data]
         if not isinstance(data, list):
             return []
-
         items, seen = [], set()
         dom = ext = ""
         comp = "Non visible"
         heure = "Non visible"
-
         for obj in data:
             if not isinstance(obj, dict):
                 continue
@@ -147,7 +197,6 @@ class VisionExtractionAgent(BaseAgent):
             h = obj.get("heure")
             if h and h not in ("null", "None", None, ""):
                 heure = str(h)
-
             marche = str(obj.get("marche", ""))
             if not marche or any(f in marche.lower() for f in FORBIDDEN_SECTIONS):
                 continue
@@ -172,12 +221,13 @@ class VisionExtractionAgent(BaseAgent):
         return items
 
     # ------------------------------------------------------------------
-    # 2. Grille V5 parser
+    # 2. Grille V5 parser — format canonique enrichi
     # ------------------------------------------------------------------
 
     def _parse_grid_v5(self, raw: str) -> list[ExtractionVisionItem]:
-        if "SECTION:" not in raw.upper() and "COLONNES:" not in raw.upper():
-            return []
+        if "SECTION:" not in raw.upper():
+            if "MATCH:" not in raw.upper() and "COMPETITION:" not in raw.upper():
+                return []
 
         dom = ext = ""
         comp = "Non visible"
@@ -185,12 +235,14 @@ class VisionExtractionAgent(BaseAgent):
         section = ""
         columns: list[str] = []
         items, seen = [], set()
+        is_combined = False
 
         for line in raw.split("\n"):
             s = line.strip()
             if not s:
                 continue
             s = re.sub(r'\*\*(.+?)\*\*', r'\1', s).strip()
+            s = re.sub(r'\*(.+?)\*', r'\1', s).strip()
             if not s:
                 continue
 
@@ -199,37 +251,88 @@ class VisionExtractionAgent(BaseAgent):
                 for sep in (" vs ", " VS ", " - "):
                     if sep in t:
                         p = t.split(sep, 1)
-                        dom, ext = p[0].strip().lower(), p[1].strip().split(",")[0].strip()
+                        dom, ext = p[0].strip().lower(), p[1].strip().split(",")[0].strip().lower()
                         break
                 continue
+
             if s.upper().startswith("COMPETITION:"):
                 comp = s.split(":", 1)[-1].strip() if ":" in s else "Non visible"
                 continue
+
             if s.upper().startswith("HEURE:"):
                 heure = s.split(":", 1)[-1].strip() if ":" in s else "Non visible"
                 continue
+
             if s.upper().startswith("SECTION:"):
                 section = s.split(":", 1)[-1].strip() if ":" in s else ""
                 section = re.split(r"\s*\|\s*", section)[0].strip()
                 columns = []
                 if any(f in section.lower() for f in FORBIDDEN_SECTIONS):
                     section = ""
+                    continue
+                if self._is_competition_name(section):
+                    logger.debug("Competition ignoree: %s", section)
+                    section = ""
+                    continue
+                is_combined = any(sep in section.lower() for sep in COMBINED_SEPARATORS)
                 continue
+
             if s.upper().startswith("COLONNES:") or s.upper().startswith("COLUMNS:"):
                 ct = s.split(":", 1)[-1].strip() if ":" in s else ""
                 columns = [c.strip() for c in ct.split("|") if c.strip()]
                 continue
+
             if not section:
                 continue
 
-            # Ligne N (label): cotes
-            m = re.match(r"(?:ligne\s*\d+\s*)?\(?([^)]*)\)?\s*[:\\-]\s*(.+)", s, re.IGNORECASE)
-            if m:
-                rl = m.group(1).strip()
-                rest = m.group(2).strip()
+            clean = re.sub(r'^[-*\u2022\u00b7]\s*', '', s).strip()
+            if not clean:
+                continue
+
+            # Format "Target, Selection: odds" (combine)
+            cm = re.match(r'^(.+?)\s*,\s*(.+?)\s*:\s*([\d.]+)\s*$', clean)
+            if cm:
+                target = cm.group(1).strip()
+                sel = cm.group(2).strip()
+                try:
+                    cote = float(cm.group(3))
+                except ValueError:
+                    continue
+                if not (1.01 <= cote <= 100.0):
+                    continue
+                if self._is_header_data(sel) or self._is_header_data(target):
+                    continue
+                dk = (section, target.lower(), sel.lower(), round(cote, 2))
+                if dk not in seen:
+                    seen.add(dk)
+                    items.append(self._make_item(dom, ext, comp, heure, section, target, sel, cote))
+                continue
+
+            # Format "Selection: odds" (simple)
+            sm = re.match(r'^(.+?)\s*:\s*([\d.]+)\s*$', clean)
+            if sm:
+                sel = sm.group(1).strip()
+                try:
+                    cote = float(sm.group(2))
+                except ValueError:
+                    continue
+                if not (1.01 <= cote <= 100.0):
+                    continue
+                if self._is_header_data(sel):
+                    continue
+                dk = (section, sel.lower(), round(cote, 2))
+                if dk not in seen:
+                    seen.add(dk)
+                    items.append(self._make_item(dom, ext, comp, heure, section, None, sel, cote))
+                continue
+
+            # Format alternatif: colonnes + ligne(label): cote1 | cote2
+            am = re.match(r"^(?:ligne\s*\d*\s*)?\(?([^)]*?)\)?\s*[:\\-]\s*(.+)", s, re.IGNORECASE)
+            if am:
+                rl = am.group(1).strip()
+                rest = am.group(2).strip()
                 cotes = [c.strip() for c in rest.split("|")]
-                is_comb = " et " in section.lower() or " & " in section.lower()
-                if columns:
+                if columns and len(cotes) <= len(columns):
                     for ci, cs in enumerate(cotes):
                         if ci >= len(columns):
                             break
@@ -239,14 +342,14 @@ class VisionExtractionAgent(BaseAgent):
                                 continue
                         except ValueError:
                             continue
-                        cible = rl if (is_comb and rl and rl.lower() != "etiquette") else None
+                        cible = rl if (is_combined and rl and rl.lower() != "etiquette") else None
                         sel = columns[ci]
                         dk = (section, (cible or "").lower(), sel.lower(), round(cote, 2))
                         if dk in seen:
                             continue
                         seen.add(dk)
                         items.append(self._make_item(dom, ext, comp, heure, section, cible, sel, cote))
-                else:
+                elif not columns and len(cotes) >= 1:
                     for cs in cotes:
                         try:
                             cote = float(cs)
@@ -260,21 +363,98 @@ class VisionExtractionAgent(BaseAgent):
                             continue
                         seen.add(dk)
                         items.append(self._make_item(dom, ext, comp, heure, section, None, sel, cote))
+
+        if not items:
+            items = self._detect_implicit_sections(raw, dom, ext, comp, heure, seen)
+
         return items
 
     # ------------------------------------------------------------------
-    # 3. Markdown intelligent — gere le format reel de Llama
+    # Merge des marches combines eclates
+    # ------------------------------------------------------------------
+
+    def _merge_split_combined_markets(
+        self, items: list[ExtractionVisionItem],
+    ) -> list[ExtractionVisionItem]:
+        """Fusionne les marches combines que Llama aurait eclates.
+
+        Pattern: sections "Plus de X.Y", "Moins de X.Y" avec 3 selections (1,X,2)
+        qui devraient etre sous un seul marche "1X2 et Plus de/Moins de".
+        """
+        if not items:
+            return items
+
+        over_under_fragment = re.compile(
+            r'^(plus\s+de|moins\s+de|over|under)\s+\d+[\.\,]?\d*$', re.IGNORECASE
+        )
+
+        # Separer fragments et sections normales
+        fragments: list[ExtractionVisionItem] = []
+        normals: list[ExtractionVisionItem] = []
+        for item in items:
+            if over_under_fragment.match(item.marche.strip()):
+                fragments.append(item)
+            else:
+                normals.append(item)
+
+        if not fragments:
+            return items
+
+        # Trouver le marche combine parent
+        parent_marche = ""
+        for item in normals:
+            if any(sep in item.marche.lower() for sep in COMBINED_SEPARATORS):
+                parent_marche = item.marche
+                break
+
+        if parent_marche:
+            for item in fragments:
+                item.marche = parent_marche
+            logger.info("Merge: %d fragments -> %s", len(fragments), parent_marche)
+        else:
+            # Pas de parent, creer un nom standard
+            for item in fragments:
+                item.marche = "1X2 et Plus de/Moins de"
+            logger.info("Merge: %d fragments -> nouveau combine", len(fragments))
+
+        return normals + fragments
+
+    def _detect_implicit_sections(
+        self, raw: str, dom: str, ext: str, comp: str, heure: str, seen: set
+    ) -> list[ExtractionVisionItem]:
+        items = []
+        section = ""
+        for line in raw.split("\n"):
+            s = line.strip()
+            if not s:
+                continue
+            s = re.sub(r'\*\*(.+?)\*\*', r'\1', s).strip()
+            if ":" not in s and not re.search(r'\d+\.?\d*', s) and len(s) > 3:
+                if not self._is_competition_name(s) and not self._is_match_line(s):
+                    if not any(f in s.lower() for f in FORBIDDEN_SECTIONS):
+                        section = s
+                        continue
+            if ":" in s and section:
+                parts = s.split(":", 1)
+                left = parts[0].strip()
+                right = parts[1].strip()
+                try:
+                    cote = float(right)
+                    if 1.01 <= cote <= 100.0:
+                        sel = left.strip()
+                        dk = (section, sel.lower(), round(cote, 2))
+                        if dk not in seen:
+                            seen.add(dk)
+                            items.append(self._make_item(dom, ext, comp, heure, section, None, sel, cote))
+                except ValueError:
+                    pass
+        return items
+
+    # ------------------------------------------------------------------
+    # 3. Markdown intelligent (fallback)
     # ------------------------------------------------------------------
 
     def _parse_markdown_smart(self, raw: str) -> list[ExtractionVisionItem]:
-        """Parse le markdown que Llama produit reellement.
-
-        Formats observes :
-        1. **Section Name** puis *   **cote** : selection
-        2. **Section Name** puis *   label - cote1 - cote2 - cote3
-           ou la 1ere ligne est les colonnes (1 - X - 2)
-        3. **Section Name** puis *   selection: cote
-        """
         dom = ext = ""
         comp = "Non visible"
         heure = "Non visible"
@@ -282,317 +462,168 @@ class VisionExtractionAgent(BaseAgent):
         columns: list[str] = []
         items, seen = [], set()
 
-        lines = raw.split("\n")
-        i = 0
-        while i < len(lines):
-            s = lines[i].strip()
-            i += 1
+        for line in raw.split("\n"):
+            s = line.strip()
             if not s:
                 continue
-
-            # Enlever markdown inline
             clean = re.sub(r'\*\*(.+?)\*\*', r'\1', s)
             clean = re.sub(r'\*(.+?)\*', r'\1', clean)
             clean = clean.lstrip("- *\u2022 \t\u00b7").strip()
             if not clean:
                 continue
 
-            # --- MATCH ---
+            if self._is_match_line(clean):
+                for sep in (" vs ", " VS ", " - "):
+                    if sep in clean:
+                        parts = clean.split(sep, 1)
+                        a, b = parts[0].strip(), parts[1].strip().split(",")[0].strip()
+                        if len(a) >= 3 and len(b) >= 3:
+                            dom, ext = a.lower(), b.lower()
+                        break
+                continue
+
             if clean.upper().startswith("MATCH:"):
                 t = clean.split(":", 1)[-1].strip() if ":" in clean else ""
                 for sep in (" vs ", " VS ", " - "):
                     if sep in t:
                         p = t.split(sep, 1)
-                        dom, ext = p[0].strip().lower(), p[1].strip().split(",")[0].strip()
+                        dom, ext = p[0].strip().lower(), p[1].strip().split(",")[0].strip().lower()
                         break
                 continue
 
-            # --- SECTION explicite ---
+            if clean.upper().startswith("COMPETITION:"):
+                comp = clean.split(":", 1)[-1].strip() if ":" in clean else "Non visible"
+                continue
+
+            if clean.upper().startswith("HEURE:"):
+                heure = clean.split(":", 1)[-1].strip() if ":" in clean else "Non visible"
+                continue
+
             if clean.upper().startswith("SECTION:"):
                 section = clean.split(":", 1)[-1].strip() if ":" in clean else ""
                 section = re.split(r"\s*\|\s*", section)[0].strip()
                 columns = []
                 if any(f in section.lower() for f in FORBIDDEN_SECTIONS):
                     section = ""
+                if self._is_competition_name(section):
+                    section = ""
                 continue
 
-            # --- Detection de titre de section (ligne sans deux-points, pas de chiffres) ---
+            if clean.upper().startswith("COLONNES:") or clean.upper().startswith("COLUMNS:"):
+                ct = clean.split(":", 1)[-1].strip() if ":" in clean else ""
+                columns = [c.strip() for c in ct.split("|") if c.strip()]
+                continue
+
             if ":" not in clean and "-" not in clean:
-                # Verifier si c'est un titre de section
                 has_digits = bool(re.search(r'\d+\.?\d*', clean))
-                if not has_digits and len(clean) > 3:
-                    candidate = re.split(r"\s*\|\s*", clean)[0].strip()
-                    if candidate and not any(f in candidate.lower() for f in FORBIDDEN_SECTIONS):
-                        # Nouvelle section
-                        if section and items:
-                            pass  # On continue avec la nouvelle section
-                        section = candidate
-                        columns = []
-                        continue
-
-            # --- Section avec deux-points mais le left est un nombre (cote inverse) ---
-            # Format: **cote** : selection
-            if ":" in clean:
-                # Essayer de parser comme un titre (ex: "1X2 et Plus de/Moins de | Fin de Match")
-                parts = clean.split(":")
-                left = parts[0].strip()
-                right = ":".join(parts[1:]).strip()
-
-                # Si left est un nombre > 1, c'est le format inverse (cote: selection)
-                try:
-                    left_num = float(left)
-                    if 1.01 <= left_num <= 100.0 and right and not any(
-                        c.isdigit() for c in right if c not in ".: "
+                is_ou = bool(re.match(r'(?:over|under|plus|moins)\s*\d+', clean, re.IGNORECASE))
+                is_known = any(kw in clean.lower() for kw in (
+                    "1x2", "resultat", "double chance", "btts", "handicap",
+                    "cartons", "cage inviolee", "clean sheet", "buteur", "passeur",
+                    "multiscores", "score exact", "rembourse", "draw no bet",
+                    "pair/impair", "next goal", "les deux", "both teams",
+                ))
+                if (not has_digits or is_known) and not is_ou and len(clean) > 3:
+                    if not self._is_competition_name(clean) and not any(
+                        f in clean.lower() for f in FORBIDDEN_SECTIONS
                     ):
-                        # C'est une ligne de pari inversee: cote: selection
-                        if section:
-                            cote = left_num
-                            sel = right.strip()
-                            if not self._is_header_data(sel):
-                                dk = (section, sel.lower(), round(cote, 2))
-                                if dk not in seen:
-                                    seen.add(dk)
-                                    items.append(self._make_item(dom, ext, comp, heure, section, None, sel, cote))
-                        continue
-                except ValueError:
-                    pass
-
-                # Format normal: selection: cote
-                try:
-                    right_num = float(right)
-                    if 1.01 <= right_num <= 100.0:
-                        if section:
-                            sel = left.strip()
-                            if sel.lower() not in ("selection", "sélection", "cible", "match", "section"):
-                                if not self._is_header_data(sel):
-                                    dk = (section, sel.lower(), round(right_num, 2))
-                                    if dk not in seen:
-                                        seen.add(dk)
-                                        items.append(self._make_item(dom, ext, comp, heure, section, None, sel, right_num))
-                        continue
-                except ValueError:
-                    pass
-
-                # Peut-etre un titre comme "Période La Plus Prolifique En Buts"
-                # Si left n'est pas un nombre et right n'est pas un nombre
-                if not any(c.isdigit() for c in clean.replace(".", "")):
-                    candidate = re.split(r"\s*\|\s*", clean)[0].strip()
-                    if candidate and len(candidate) > 3 and not any(
-                        f in candidate.lower() for f in FORBIDDEN_SECTIONS
-                    ):
-                        section = candidate
+                        section = clean
                         columns = []
                     continue
 
-            # --- Format dash-separe : label - cote1 - cote2 - cote3 ---
-            if " - " in clean or " – " in clean or " — " in clean:
-                sep = " – " if " – " in clean else (" — " if " — " in clean else " - ")
+            if not section:
+                continue
+
+            if ":" in clean:
+                parts = clean.split(":")
+                left = parts[0].strip()
+                right = ":".join(parts[1:]).strip()
+                try:
+                    left_num = float(left)
+                    if 1.01 <= left_num <= 100.0:
+                        sel = right.strip()
+                        dk = (section, sel.lower(), round(left_num, 2))
+                        if dk not in seen:
+                            seen.add(dk)
+                            items.append(self._make_item(dom, ext, comp, heure, section, None, sel, left_num))
+                        continue
+                except ValueError:
+                    pass
+                try:
+                    right_num = float(right)
+                    if 1.01 <= right_num <= 100.0:
+                        sel = left.strip()
+                        if sel.lower() not in ("selection", "selection", "cible", "match", "section"):
+                            dk = (section, sel.lower(), round(right_num, 2))
+                            if dk not in seen:
+                                seen.add(dk)
+                                items.append(self._make_item(dom, ext, comp, heure, section, None, sel, right_num))
+                        continue
+                except ValueError:
+                    pass
+
+            if " - " in clean or " \u2013 " in clean or " \u2014 " in clean:
+                sep = " \u2013 " if " \u2013 " in clean else (" \u2014 " if " \u2014 " in clean else " - ")
                 parts = [p.strip() for p in clean.split(sep)]
-
-                # Determiner si c'est une ligne de colonnes ou de donnees
-                numeric_count = 0
-                for p in parts:
-                    try:
-                        float(p)
-                        numeric_count += 1
-                    except ValueError:
-                        pass
-
-                if numeric_count >= len(parts) - 1:
-                    # La plupart des parties sont des nombres → ligne de donnees
-                    if section:
-                        row_label = ""
-                        cotes_list = []
-                        for p in parts:
-                            try:
-                                cotes_list.append(float(p))
-                            except ValueError:
-                                row_label = p
-
-                        if columns and len(cotes_list) <= len(columns):
-                            for ci, cote in enumerate(cotes_list):
-                                if ci >= len(columns):
-                                    break
-                                if not (1.01 <= cote <= 100.0):
-                                    continue
-                                cible = row_label if (" et " in section.lower() or " & " in section.lower()) else None
-                                sel = columns[ci]
-                                dk = (section, (cible or "").lower(), sel.lower(), round(cote, 2))
-                                if dk in seen:
-                                    continue
+                nc = sum(1 for p in parts if _try_float(p) is not None)
+                if nc >= len(parts) - 1 and nc > 0:
+                    rl = ""
+                    cotes_list = []
+                    for p in parts:
+                        val = _try_float(p)
+                        if val is not None and 1.01 <= val <= 100.0:
+                            cotes_list.append(val)
+                        else:
+                            rl = p
+                    is_comb = any(sep2 in section.lower() for sep2 in COMBINED_SEPARATORS)
+                    if columns and len(cotes_list) <= len(columns):
+                        for ci, cote in enumerate(cotes_list):
+                            if ci >= len(columns):
+                                break
+                            cible = rl if (is_comb and rl and rl.lower() != "etiquette") else None
+                            sel = columns[ci]
+                            dk = (section, (cible or "").lower(), sel.lower(), round(cote, 2))
+                            if dk not in seen:
                                 seen.add(dk)
                                 items.append(self._make_item(dom, ext, comp, heure, section, cible, sel, cote))
-                        elif not columns and len(cotes_list) >= 1:
-                            # Pas de colonnes connues — traiter chaque cote comme une selection
-                            for cote in cotes_list:
-                                if not (1.01 <= cote <= 100.0):
-                                    continue
-                                sel = row_label if row_label else str(cote)
-                                dk = (section, sel.lower(), round(cote, 2))
-                                if dk in seen:
-                                    continue
+                    elif not columns and len(cotes_list) >= 1:
+                        for cote in cotes_list:
+                            sel = rl if rl else str(cote)
+                            dk = (section, sel.lower(), round(cote, 2))
+                            if dk not in seen:
                                 seen.add(dk)
                                 items.append(self._make_item(dom, ext, comp, heure, section, None, sel, cote))
-                elif numeric_count == 0:
-                    # Aucun nombre → probablement des en-tetes de colonnes
-                    all_short = all(len(p) <= 4 for p in parts)
-                    if all_short:
+                elif nc == 0:
+                    if all(len(p) <= 4 for p in parts):
                         columns = [p.lower() for p in parts]
-                    # Sinon, ignorer (ligne de labels sans donnees)
 
         return items
 
     # ------------------------------------------------------------------
-    # Segmentation visuelle (v19) + legacy fallback
+    # Normalisation DeepSeek
     # ------------------------------------------------------------------
 
-    def _parse_segmentation(self, raw: str) -> VisionSegmentationOutput | None:
-        """Parse la reponse JSON de Llama en VisionSegmentationOutput."""
-        content = raw.strip()
-        if content.startswith("```"):
-            lines = content.split("\n")
-            content = "\n".join(lines[1:-1] if lines[-1].strip() == "```" else lines[1:])
-            content = content.strip()
-
-        # Essayer de parser directement
-        try:
-            data = json.loads(content)
-        except json.JSONDecodeError:
-            # Chercher le premier objet JSON avec market_blocks
-            match = re.search(r'\{\s*"(?:bookmaker|market_blocks)"', raw)
-            if match:
-                start = match.start()
-                depth = 0
-                end = start
-                for i, c in enumerate(raw[start:], start):
-                    if c == '{':
-                        depth += 1
-                    elif c == '}':
-                        depth -= 1
-                        if depth == 0:
-                            end = i + 1
-                            break
-                if end > start:
-                    try:
-                        data = json.loads(raw[start:end])
-                    except json.JSONDecodeError:
-                        return None
-                else:
-                    return None
-            else:
-                return None
-
-        if isinstance(data, dict) and "market_blocks" in data:
-            try:
-                return VisionSegmentationOutput.model_validate(data)
-            except Exception as e:
-                logger.warning("Validation segmentation echouee: %s", e)
-        return None
-
-    async def _segment_image(
-        self, image: bytes | str | Path, *, model: str | None = None,
-    ) -> VisionSegmentationOutput | None:
-        """Etape 1 v19 : segmentation visuelle en market_blocks via Llama Vision."""
-        logger.info("Segmentation visuelle v19")
-        image = self._resize_if_needed(image)
-
-        system_prompt = (
-            "You are an image-understanding model for bookmaker odds grids. "
-            "Locate and transcribe market blocks with bounding boxes. "
-            "Output strictly valid JSON only. No explanations."
-        )
-
-        user_text = (
-            "Analyze this bookmaker odds screenshot.\n"
-            "Return market_blocks with raw_lines (text + bbox + icons).\n\n"
-            "JSON SCHEMA:\n"
-            '{"bookmaker":"...","market_blocks":['
-            '{"id":"b1","title":"...","bbox":[x,y,w,h],'
-            '"raw_lines":[{"text":"...","bbox":[x,y,w,h],"icons":[],"confidence":0.95}]}'
-            "]}\n\n"
-            "RULES:\n"
-            "- bbox = [x, y, width, height] in pixels\n"
-            "- text = EXACT text as seen (label + odds together, do NOT split)\n"
-            "- icons: detect flame/star/info icons, or empty []\n"
-            "- confidence: 0.0-1.0 per line\n"
-            "- Be EXHAUSTIVE: capture every block and every line\n"
-            "- OUTPUT ONLY THE JSON"
-        )
-
-        try:
-            response = await asyncio.wait_for(
-                self.provider.generate_vision(
-                    system_prompt=system_prompt, user_text=user_text,
-                    images=[image], model=model, max_tokens=4096,
-                ), timeout=180,
-            )
-            raw = response.content.strip()
-            logger.info("Segmentation: %d chars", len(raw))
-            result = self._parse_segmentation(raw)
-            if result is None:
-                logger.warning("Segmentation parsing failed. Raw: %s", raw[:300])
-            return result
-        except asyncio.TimeoutError:
-            logger.error("Timeout segmentation (180s)")
-            return None
-        except Exception as e:
-            logger.error("Echec segmentation: %s", e)
-            return None
-
-    async def _extract_legacy(
-        self, image: bytes | str | Path, *, model: str | None = None,
+    def _merge_normalizations(
+        self, parsed: list[ExtractionVisionItem], normalized: list[ExtractionVisionItem],
     ) -> list[ExtractionVisionItem]:
-        """Fallback : extraction classique mono-modele (v15)."""
-        logger.info("Extraction legacy v15")
-        image = self._resize_if_needed(image)
+        """Fusionne les normalisations DeepSeek dans les items du parser."""
+        norm_index: dict[tuple, ExtractionVisionItem] = {}
+        for ni in normalized:
+            key = (ni.selection.lower().strip(), round(ni.cote_extraite, 2))
+            norm_index[key] = ni
 
-        system_prompt = (
-            "Tu es un OCR BetPawa. Extrais UNIQUEMENT les paris. "
-            "Format strict demande ci-dessous. Pas de markdown, pas de commentaires."
-        )
-
-        user_text = (
-            "Extrais TOUS les paris de cette capture BetPawa.\n\n"
-            "FORMAT STRICT :\n"
-            "MATCH: EquipeA vs EquipeB\n"
-            "SECTION: Nom exact du marche\n"
-            "COLONNES: col1 | col2 | col3\n"
-            "Ligne 1 (label): cote1 | cote2 | cote3\n"
-            "Ligne 2 (label): cote1 | cote2 | cote3\n\n"
-            "EXEMPLE CONCRET :\n"
-            "MATCH: Barcelone vs Real Madrid\n"
-            "SECTION: 1X2 et Plus de/Moins de\n"
-            "COLONNES: 1 | X | 2\n"
-            "Ligne 1 (Plus de 1.5): 1.40 | 7.49 | 14.12\n"
-            "Ligne 2 (Moins de 1.5): 7.47 | 17.59 | 25.89\n"
-            "Ligne 3 (Plus de 2.5): 1.71 | 22.64 | 18.03\n\n"
-            "REGLES:\n"
-            "- Plusieurs Ligne N sous la MEME section = un seul tableau\n"
-            "- Remplace 'label' par le TEXTE REEL a gauche de chaque ligne\n"
-            "- COLONNES = les entetes EN HAUT du tableau\n"
-            "- IGNORE: Head to head, Form, Team stats, Matches\n"
-            "- N'invente RIEN. Cotes entre 1.01 et 100.0\n"
-            "- Sois EXHAUSTIF"
-        )
-
-        try:
-            response = await asyncio.wait_for(
-                self.provider.generate_vision(
-                    system_prompt=system_prompt, user_text=user_text,
-                    images=[image], model=model, max_tokens=6000,
-                ), timeout=180,
-            )
-            raw = response.content.strip()
-            logger.info("Legacy: %d caracteres", len(raw))
-            items = self._parse_canonical(raw)
-            logger.info("Legacy items: %d", len(items))
-            return items
-        except asyncio.TimeoutError:
-            raise AgentExecutionError("Timeout extraction (180s)") from None
-        except AgentExecutionError:
-            raise
-        except Exception as e:
-            raise AgentExecutionError(f"Echec extraction: {e}") from e
+        for item in parsed:
+            key = (item.selection.lower().strip(), round(item.cote_extraite, 2))
+            if key in norm_index:
+                ni = norm_index[key]
+                if ni.marche and "_" in ni.marche and ni.marche != item.marche:
+                    parser_is_raw = any(sep in item.marche.lower() for sep in COMBINED_SEPARATORS)
+                    if parser_is_raw:
+                        item.marche = ni.marche
+                if ni.cible and ni.cible != item.cible:
+                    if item.cible and any(kw in str(item.cible).lower() for kw in ("plus", "moins")):
+                        item.cible = ni.cible
+        return parsed
 
     # ------------------------------------------------------------------
     # Helpers
@@ -626,8 +657,20 @@ class VisionExtractionAgent(BaseAgent):
         stat_kw = ["wins", "draws", "losses", "goals", "avg", "possession",
                     "shots", "corners", "fouls", "yellow", "red", "form",
                     "last 5", "last 6", "recent", "trend"]
-        if any(kw in t for kw in stat_kw):
-            return True
+        return any(kw in t for kw in stat_kw)
+
+    @staticmethod
+    def _is_competition_name(text: str) -> bool:
+        t = text.lower().strip()
+        return any(kw in t for kw in COMPETITION_KEYWORDS)
+
+    @staticmethod
+    def _is_match_line(text: str) -> bool:
+        for sep in (" vs ", " VS ", " - "):
+            if sep in text and len(text) > 10:
+                parts = text.split(sep, 1)
+                a, b = parts[0].strip(), parts[1].strip().split(",")[0].strip()
+                return len(a) >= 3 and len(b) >= 3 and not a[0].isdigit() and not b[0].isdigit()
         return False
 
     # ------------------------------------------------------------------
@@ -645,10 +688,6 @@ class VisionExtractionAgent(BaseAgent):
 
     def get_output_schema(self) -> type[BaseModel]:
         return ExtractionVisionItem
-
-    # ------------------------------------------------------------------
-    # Utilitaires
-    # ------------------------------------------------------------------
 
     def _load_prompt(self) -> str:
         p = Path(__file__).parent / "prompts" / self.PROMPT_FILE
@@ -675,7 +714,7 @@ class VisionExtractionAgent(BaseAgent):
                 return Path(image).read_bytes()
             return image if isinstance(image, bytes) else image.encode()
 
-    # Deprecated — compatibilite
+    # Deprecated compat
     async def extract_two_step(self, image, *, model=None):
         return await self.extract_simple(image, model=model)
 
@@ -694,3 +733,10 @@ class VisionExtractionAgent(BaseAgent):
 
     def _cross_reference(self, a, b):
         return a
+
+
+def _try_float(s: str) -> float | None:
+    try:
+        return float(s.strip())
+    except (ValueError, TypeError):
+        return None

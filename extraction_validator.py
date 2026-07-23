@@ -174,18 +174,24 @@ class ExtractionValidator:
                 continue
 
             # Verifier que les cotes sont identiques dans le groupe
-            odds_set = {round(item.cote_extraite, 2) for item in group_items}
-            if len(odds_set) > 1:
-                logger.warning(
-                    "Groupe combine %s : cotes divergentes %s",
-                    group_id, odds_set,
-                )
-                for item in group_items:
-                    item.status = "needs_review"
+            # (sauf pour les types combines unifies ou les cotes sont naturellement differentes)
+            combined_unified_types = {"1X2_OverUnder", "1X2_BTTS", "DC_BTTS", "DC_OverUnder"}
+            marche_types = {item.marche for item in group_items}
+            if not any(mt in combined_unified_types for mt in marche_types):
+                odds_set = {round(item.cote_extraite, 2) for item in group_items}
+                if len(odds_set) > 1:
+                    logger.warning(
+                        "Groupe combine %s : cotes divergentes %s",
+                        group_id, odds_set,
+                    )
+                    for item in group_items:
+                        item.status = "needs_review"
 
             # Verifier qu'il y a bien differents types de marches
+            # (uniquement si le marche n'est pas deja un type combine comme "1X2_OverUnder")
             marche_types = {item.marche for item in group_items}
-            if len(marche_types) < 2:
+            combined_unified_types = {"1X2_OverUnder", "1X2_BTTS", "DC_BTTS", "DC_OverUnder"}
+            if len(marche_types) < 2 and not any(mt in combined_unified_types for mt in marche_types):
                 logger.warning(
                     "Groupe combine %s : un seul type de marche %s (attendu >=2)",
                     group_id, marche_types,

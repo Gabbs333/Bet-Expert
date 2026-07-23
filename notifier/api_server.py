@@ -149,6 +149,15 @@ async def health():
     return {"status": "ok", "service": "bet-expert-api"}
 
 
+@app.post("/api/reset")
+async def reset_orchestrator():
+    """Reinitialise l'orchestrateur pour un nouveau cycle propre."""
+    global _orchestrator
+    _orchestrator = None
+    logger.info("Orchestrator reinitialise")
+    return {"status": "ok", "message": "Orchestrator reset"}
+
+
 @app.get("/api/extract/progress")
 async def extraction_progress():
     """Retourne la progression de l'extraction en cours."""
