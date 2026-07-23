@@ -639,6 +639,7 @@ class CouponBuilderLLM:
                 "match": opp.match_id,
                 "marche": opp.marche,
                 "selection": opp.selection,
+                "cible": opp.cible,
                 "cote": round(opp.cote, 2),
                 "probabilite_estimee": round(opp.probabilite_estimee, 3),
                 "value": round(opp.value, 4),

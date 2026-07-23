@@ -102,6 +102,7 @@ class CouponSelection(BaseModel):
     match: str
     marche: str
     selection: str
+    cible: Optional[str] = None
     cote: float
 
 
@@ -359,6 +360,7 @@ async def analyze(request: AnalyseRequest):
 
                 all_opportunities.append(Opportunity(
                     match_id=match_name, marche=item.marche, selection=item.selection,
+                    cible=item.cible,
                     cote=cote, probabilite_estimee=proba,
                     probabilite_implicite=1.0 / cote if cote > 0 else 0.5,
                     value=(proba * cote) - 1,
@@ -432,7 +434,7 @@ async def analyze(request: AnalyseRequest):
                 message_avertissement=c.message_avertissement or "",
                 selections=[CouponSelection(
                     match=s.match_id, marche=s.marche,
-                    selection=s.selection, cote=s.cote,
+                    selection=s.selection, cible=s.cible, cote=s.cote,
                 ) for s in c.selections],
             ))
 

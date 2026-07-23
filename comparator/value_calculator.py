@@ -16,19 +16,20 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class Opportunity:
-    """Une opportunité de value betting après filtrage."""
+    """Une opportunite de value betting apres filtrage."""
 
     match_id: str
     marche: str
     selection: str
-    cote: float
-    probabilite_estimee: float  # Probabilité estimée par l'agent d'analyse
-    probabilite_implicite: float  # Probabilité implicite dérivée de la cote
-    value: float  # (proba_estimee × cote) - 1
-    niveau_confiance_analyse: str  # faible | moyen | eleve
-    niveau_confiance_extraction: str  # faible | moyen | eleve
-    niveau_risque_integrite: str  # faible | moyen | eleve
-    score_composite: float = 0.0  # Score pour le coupon builder
+    cible: Optional[str] = None
+    cote: float = 0.0
+    probabilite_estimee: float = 0.0
+    probabilite_implicite: float = 0.0
+    value: float = 0.0
+    niveau_confiance_analyse: str = "moyen"
+    niveau_confiance_extraction: str = "moyen"
+    niveau_risque_integrite: str = "faible"
+    score_composite: float = 0.0
 
 
 class ValueCalculator:
