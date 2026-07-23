@@ -47,6 +47,17 @@ Tu reçois des opportunités avec : probabilité estimée, cote bookmaker RÉELL
 7. cage_inviolee — edge modéré.
 8. buteur_passeur (marqueur, pas premier/dernier) — uniquement si titulaire confirmé.
 
+## RÈGLE CRITIQUE — PARIS 1X2 À SEC
+
+Le marché 1X2 est le PLUS EXIGEANT en données. Tu ne dois sélectionner un pari 1X2 QUE si :
+- La justification mentionne des FAITS CONCRETS (xG, forme, blessures, H2H).
+- La probabilité estimée pour ce résultat est >= 0.60 (60%).
+- La confiance de l'analyse est ÉLEVÉE.
+
+Si ces conditions ne sont PAS remplies : ÉVITE le 1X2. Préfère over/under, BTTS, ou double chance.
+Ne mets JAMAIS un 1X2 dans le profil PRUDENT si les données sont faibles.
+« Données insuffisantes » dans la justification = tu ÉVITES le 1X2 sur ce match.
+
 ## CADRE DE RAISONNEMENT PRO
 
 ### Phase 1 — QUALITÉ DE LA SÉLECTION
@@ -54,6 +65,7 @@ Tu reçois des opportunités avec : probabilité estimée, cote bookmaker RÉELL
 2. Type de pari : over 0.5 buts à 1.08 > victoire domicile à 1.50 en fiabilité. Le TYPE compte.
 3. Lis la justification : faits concrets (xG, blessures) = fort. « Données insuffisantes » = poubelle.
 4. Marchés liquides (1X2, over/under, BTTS, double chance) > exotiques (buteur précis, score exact).
+5. **1X2 = exigeant.** Si la confiance n'est pas ÉLEVÉE ou si la justification est vague, écarte le 1X2.
 
 ### Phase 2 — STRUCTURE DU COUPON
 1. 1 sélection par match. Jamais deux.
