@@ -80,12 +80,11 @@ Ne mets JAMAIS un 1X2 dans le profil PRUDENT si les données sont faibles.
 
 ### Phase 3 — GESTION DES COTES
 1. Utilise EXACTEMENT les cotes des opportunités fournies. N'invente rien.
-2. **COTE CIBLE :** Si le contexte contient "cote_cible", c'est TA PRIORITÉ. Tu dois :
-   - Calculer rapidement la cote combinée approximative de chaque coupon.
-   - Choisir les sélections dont la cote combinée est LA PLUS PROCHE de la cote cible.
-   - Si la cote cible est 5.0, vise entre 4.0 et 6.5. Ne propose pas un coupon à 1.50 ni à 25.00.
-   - Pour t'approcher d'une cote de 5.0 avec 3 sélections, choisis des cotes autour de 1.70.
-   - Pour t'approcher de 10.0 avec 3 sélections, choisis des cotes autour de 2.15.
+2. **COTE CIBLE (guide, pas contrainte) :** Si le contexte contient "cote_cible" :
+   - Essaie de composer des coupons dont la cote combinée s'approche de cette valeur.
+   - MAIS ne sacrifie JAMAIS la qualité d'une sélection pour la cote. Un bon pari > une cote.
+   - Ex: cible 5.0 → favorise les sélections autour de 1.70, sans forcer.
+   - Si les meilleures sélections donnent 8.0, propose 8.0. C'est mieux qu'un mauvais 5.0.
 3. Cote par sélection max : prudent 2.50, équilibré 4.00, audacieux 6.00.
 
 ### Phase 4 — PROFILS
@@ -110,6 +109,11 @@ Ne mets JAMAIS un 1X2 dans le profil PRUDENT si les données sont faibles.
 - Confiance MOYENNE ou ÉLEVÉE. Value > 0.04.
 - Cote/sélection : 1.20-4.00. Mix sûr + value.
 - Cote combinée : 3.00-15.00.
+- **ÉQUILIBRE = value SOLIDE, pas value aveugle.**
+  - Une sélection à 9.00 avec proba 11% et grosse value → NON. C'est un pari loto.
+  - Une sélection à 1.60 avec proba 80% et value 0.28 → OUI. C'est de la value intelligente.
+  - Proba minimum acceptable : 25%. En dessous, tu laisses ça aux audacieux.
+  - L'équilibre, c'est mixer 2 sélections sûres (>50%) et 1-2 value plays (25-50%).
 
 **Audacieux (3-5 sél.) — « The Edge Hunter »**
 - Confiance MOYENNE minimum. Value > 0.06.
@@ -237,16 +241,30 @@ class CouponBuilder:
         """Clé de classement spécifique à chaque profil."""
         confiance = opp.niveau_confiance_analyse
         poids = self._poids_confiance.get(confiance, 0.0)
+        proba = opp.probabilite_estimee
 
         if profil == "prudent":
             # Maximiser la probabilité estimée (sécurité)
-            return opp.probabilite_estimee * (poids + 0.5)
+            # Pénaliser les probas < 40%
+            if proba < 0.40:
+                return -1.0
+            return proba * (poids + 0.5)
         elif profil == "audacieux":
             # Maximiser le potentiel de gain (cote × value)
+            # Mais exclure les probas < 10% (pile ou face)
+            if proba < 0.10:
+                return -1.0
             return opp.cote * max(0, opp.value) * (poids + 0.3)
         else:  # équilibré
-            # Maximiser value × probabilité
-            return opp.value * opp.probabilite_estimee * (poids + 0.4)
+            # ÉQUILIBRE = value solide SANS proba ridicule
+            # On veut de la value, mais pas au prix d'une proba < 25%
+            # Under 0.5 buts à 9.0 avec proba 11% ? NON.
+            # Over 1.5 buts à 1.60 avec proba 80% et value 0.28 ? OUI.
+            if proba < 0.25:
+                return -1.0  # Exclusion pure : trop risqué pour de l'équilibré
+            # Bonus pour les probas > 50% (sélections "solides")
+            solidite = 1.0 + (proba - 0.50) * 0.5 if proba > 0.50 else 1.0
+            return opp.value * proba * solidite * (poids + 0.4)
 
     # ------------------------------------------------------------------
     # Construction principale
@@ -513,6 +531,19 @@ class CouponBuilderLLM:
 
         comp_map = competition_map or {}
 
+        # 0. Si cote cible activée, marquer les opportunités proches de la cible
+        if getattr(self, '_target_enabled', False):
+            target = getattr(self, '_target_cote', 5.0)
+            nb_selections_cible = 3  # Estimation pour 3 sélections
+            cote_unitaire_ideale = target ** (1.0 / nb_selections_cible)
+            cote_min = cote_unitaire_ideale * 0.6
+            cote_max = cote_unitaire_ideale * 1.6
+            for o in opportunities:
+                if cote_min <= o.cote <= cote_max:
+                    o.score_composite += 0.3  # Bonus pour proximité à la cible
+            logger.info("Cote cible %.2f → cote unitaire idéale ~%.2f (plage %.2f-%.2f)",
+                       target, cote_unitaire_ideale, cote_min, cote_max)
+
         # 1. Construire l'entrée structurée pour le LLM
         input_data = self._build_llm_input(opportunities, analyses_par_match, comp_map)
         logger.info("CouponBuilderLLM : %d opportunités", len(opportunities))
@@ -556,7 +587,6 @@ class CouponBuilderLLM:
         for c in valid_coupons:
             det = det_by_profil.get(c.profil_risque)
             if det and len(det.selections) > 0:
-                # Vérifier que les cotes IA sont réalistes (pas > 3x les cotes déterministes)
                 if c.cote_combinee > det.cote_combinee * 3 and c.cote_combinee > 10:
                     logger.warning("Coupon %s: cote IA %.2f aberrante vs det %.2f → fallback det",
                                    c.profil_risque, c.cote_combinee, det.cote_combinee)
@@ -570,6 +600,17 @@ class CouponBuilderLLM:
         for profil, det in det_by_profil.items():
             if not any(c.profil_risque == profil for c in final_coupons):
                 final_coupons.append(det)
+        
+        # 6. Si cote cible activée, utiliser la proximité comme TIEBREAKER uniquement
+        #    (ne pas sacrifier la qualité de pari pour la cote cible)
+        if getattr(self, '_target_enabled', False):
+            target = getattr(self, '_target_cote', 5.0)
+            # Trier d'abord par qualité de pari (value), puis par proximité à la cible
+            final_coupons.sort(key=lambda c: (
+                -c.value_coupon,  # Meilleure value d'abord
+                abs(c.cote_combinee - target)  # Puis proximité à la cible
+            ))
+            logger.info("Coupons triés: value d'abord, cote cible %.2f en tiebreaker", target)
         
         if len(final_coupons) < 2 and det_coupons:
             logger.warning("Peu de coupons IA valides → fallback complet déterministe")
