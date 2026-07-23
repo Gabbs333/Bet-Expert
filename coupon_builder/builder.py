@@ -63,7 +63,12 @@ Ne mets JAMAIS un 1X2 dans le profil PRUDENT si les données sont faibles.
 ### Phase 1 — QUALITÉ DE LA SÉLECTION
 1. L'edge est-il réel ? Confiance ÉLEVÉE + value > 0.02 = signal fiable. Confiance FAIBLE + value élevée = bruit.
 2. Type de pari : over 0.5 buts à 1.08 > victoire domicile à 1.50 en fiabilité. Le TYPE compte.
-3. Lis la justification : faits concrets (xG, blessures) = fort. « Données insuffisantes » = poubelle.
+3. **LIS LA JUSTIFICATION EN ENTIER. C'est ta source la plus riche.** L'analyste y décrit :
+   - Le contexte qualitatif (stratégie probable, turnover, enjeu du match, météo).
+   - Les dynamiques d'équipe (blessés qui changent le système, turnover forcé).
+   - Les nuances que les stats brutes ne capturent PAS (équipe B qui joue la contre-attaque, etc.).
+   - Si la justification mentionne un fait qualitatif important (ex: « l'équipe X va faire tourner »),
+     ce fait DOIT influencer ton choix PLUS que la probabilité chiffrée seule.
 4. Marchés liquides (1X2, over/under, BTTS, double chance) > exotiques (buteur précis, score exact).
 5. **1X2 = exigeant.** Si la confiance n'est pas ÉLEVÉE ou si la justification est vague, écarte le 1X2.
 
@@ -81,10 +86,20 @@ Ne mets JAMAIS un 1X2 dans le profil PRUDENT si les données sont faibles.
 ### Phase 4 — PROFILS
 
 **Prudent (2-3 sél.) — « Le Banquier »**
-- Confiance ÉLEVÉE. Value > 0.02.
+- Confiance EXCLUSIVEMENT ÉLEVÉE. Value > 0.02.
 - Cote/sélection : 1.08-2.50. Préfère les cotes basses fiables.
 - Cote combinée : 1.50-5.00.
 - Objectif : gagner 1/3 du temps. Ticket régulier.
+- **RÈGLE D'OR DU PRUDENT : Le 1X2 est ton DERNIER recours.**
+  Tu explores TOUJOURS ces alternatives avant de toucher au 1X2 :
+  1. Double chance (1X, 12, X2) — couvre 2 résultats sur 3, beaucoup plus sûr.
+  2. Over/Under — basé sur xG et forme, plus fiable que le résultat pur.
+  3. BTTS — bon edge avec données offensives/défensives.
+  4. Over 0.5 buts — quasi-certitude sur un match équilibré.
+  - Si tu trouves UNE de ces alternatives avec confiance ÉLEVÉE, PRENDS-LA.
+  - Le 1X2 prudent n'est acceptable QUE si TOUT le reste est pire ET que
+    la proba >= 0.60, confiance ÉLEVÉE, justification béton (xG, H2H, forme).
+  - Si le match a PEU de données : DOUBLE CHANCE ou OVER 0.5, jamais 1X2.
 
 **Équilibré (3-4 sél.) — « Le Value Hunter »**
 - Confiance MOYENNE ou ÉLEVÉE. Value > 0.04.
@@ -504,6 +519,7 @@ class CouponBuilderLLM:
                 system_prompt=COUPON_BUILDER_SYSTEM_PROMPT,
                 user_message=json.dumps(input_data, ensure_ascii=False, indent=2),
                 max_tokens=4096,
+                temperature=0.3,
             )
             coupons_llm = self._parse_llm_response(response.content, opportunities, comp_map)
         except Exception as e:
@@ -627,11 +643,19 @@ class CouponBuilderLLM:
             justification = ""
             match_analyses = analyses_par_match.get(opp.match_id, {})
             multi_list = match_analyses.get("multi", [])
+            # Chercher la justification multi-marche (matching flexible)
             for ma in multi_list:
-                if ma.get("famille") == opp.marche and ma.get("selection") == opp.selection:
-                    justification = ma.get("justification", "")
-                    break
-            if not justification and opp.marche in ("1x2", "resultat"):
+                ma_famille = (ma.get("famille") or "").lower()
+                ma_sel = (ma.get("selection") or "").lower()
+                opp_marche = opp.marche.lower()
+                opp_sel = opp.selection.lower()
+                # Match exact OU l'un contient l'autre (pour marches combines)
+                if (ma_famille == opp_marche or ma_famille in opp_marche or opp_marche in ma_famille):
+                    if ma_sel == opp_sel:
+                        justification = ma.get("justification", "")
+                        break
+            # Fallback : justification 1X2
+            if not justification and ("1x2" in opp.marche.lower() or opp.marche.lower() in ("1x2", "resultat")):
                 a1x2 = match_analyses.get("1x2", {})
                 justification = a1x2.get("justification", "")
 
@@ -658,7 +682,7 @@ class CouponBuilderLLM:
                         "exterieur": a1x2.get("probabilites", {}).get("victoire_exterieur", 0),
                     },
                     "confiance_1x2": a1x2.get("confiance", "?"),
-                    "resume": a1x2.get("justification", "")[:200],
+                    "justification_complete": a1x2.get("justification", ""),
                 }
 
         contexte = {
