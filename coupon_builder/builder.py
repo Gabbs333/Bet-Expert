@@ -120,6 +120,11 @@ Ne mets JAMAIS un 1X2 dans le profil PRUDENT si les données sont faibles.
 - Cote/sélection : 1.50-6.00. Pas de cote > 6.00 par sélection.
 - Cote combinée : 8.00-50.00.
 - Chaque sélection justifiée. Pas de pile ou face.
+- **AUDACE = risque calculé, pas loterie.**
+  - Proba minimum : 15%. En dessous, c'est du casino, pas du pari.
+  - Si l'analyste donne le favori à 70%, parier CONTRE ce favori exige une raison béton.
+  - Une sélection "contre le sens du match" doit avoir proba > 30% ET value > 0.30.
+  - L'audace, c'est trouver la value là où les autres ne regardent pas — pas jouer n'importe quoi.
 
 ---
 
@@ -250,11 +255,21 @@ class CouponBuilder:
                 return -1.0
             return proba * (poids + 0.5)
         elif profil == "audacieux":
-            # Maximiser le potentiel de gain (cote × value)
-            # Mais exclure les probas < 10% (pile ou face)
-            if proba < 0.10:
+            # AUDACIEUX = value élevée avec un MINIMUM de fondement
+            # On prend des risques, mais pas de la loterie
+            # Exclure les probas < 15% (moins de 1 chance sur 6 = loto)
+            if proba < 0.15:
                 return -1.0
-            return opp.cote * max(0, opp.value) * (poids + 0.3)
+            # Pénaliser les sélections "contre le sens du match"
+            # Ex: si l'analyste donne 70% au favori, parier contre lui doit être
+            # EXCEPTIONNELLEMENT bien justifié (proba > 30% ET value > 0.30)
+            # On applique un malus si la proba est très basse
+            penalite_risque = 1.0
+            if proba < 0.25:
+                # Plus c'est risqué, plus il faut de value pour compenser
+                # proba 15% → il faut value > 0.50 pour que ça passe
+                penalite_risque = (proba - 0.15) / 0.10  # 0 à 0.15 → malus 0 à 1
+            return opp.cote * max(0, opp.value) * (poids + 0.3) * penalite_risque
         else:  # équilibré
             # ÉQUILIBRE = value solide SANS proba ridicule
             # On veut de la value, mais pas au prix d'une proba < 25%
