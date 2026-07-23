@@ -9,13 +9,13 @@ interface Props {
 }
 
 /**
- * Cellule de pari individuelle.
+ * Cellule de pari individuelle optimisée (React.memo).
  */
-const BetCell: React.FC<{
+const BetCell = React.memo(({ cell, onCoteChange, onToggle }: {
   cell: { selection: string; cote: number; uid: string; included: boolean };
   onCoteChange: (uid: string, newCote: number) => void;
   onToggle: (uid: string) => void;
-}> = ({ cell, onCoteChange, onToggle }) => {
+}) => {
   const [editing, setEditing] = useState(false);
   const [editValue, setEditValue] = useState('');
 
@@ -67,7 +67,9 @@ const BetCell: React.FC<{
       )}
     </div>
   );
-};
+});
+
+BetCell.displayName = 'BetCell';
 
 /**
  * Grille de paris — supporte les marches simples ET combines.

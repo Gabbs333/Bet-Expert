@@ -48,6 +48,7 @@ export default function App() {
 
   // --- Filtering ---
   const [filtering, setFiltering] = useState(false);
+  const [matchFilter, setMatchFilter] = useState('');
 
   // ================================================================
   // Polling de progression pendant l'extraction
@@ -122,10 +123,19 @@ export default function App() {
 
   // --- Paginated matches ---
   const paginatedMatches = useMemo(() => {
-    if (showAll) return matches;
+    let filtered = matches;
+    if (matchFilter) {
+      const q = matchFilter.toLowerCase();
+      filtered = filtered.filter(m => 
+        m.dom.toLowerCase().includes(q) || 
+        m.ext.toLowerCase().includes(q) || 
+        m.competition.toLowerCase().includes(q)
+      );
+    }
+    if (showAll) return filtered;
     const start = page * PAGE_SIZE;
-    return matches.slice(start, start + PAGE_SIZE);
-  }, [matches, page, showAll]);
+    return filtered.slice(start, start + PAGE_SIZE);
+  }, [matches, page, showAll, matchFilter]);
 
   const totalPages = Math.max(1, Math.ceil(matches.length / PAGE_SIZE));
 
@@ -237,14 +247,29 @@ export default function App() {
     setShowAll(false);
     setShowRawJson(false);
     setError(null);
+    // Si le drop zone est deja visible (matches.length === 0), cliquer sur l'input file
+    setTimeout(() => {
+      fileInputRef.current?.click();
+    }, 150);
   };
 
-  const handleFullReset = () => {
+  const handleFullReset = async () => {
     setItems([]); setMatches([]); setAnalyseResult(null); setError(null);
     setActiveTab('confirm'); setPage(0); setShowAll(false); setShowRawJson(false);
     setProgress({ processed: 0, total: 0, status: 'idle' });
     setAddingCaptures(false);
+    setLoading(false);
+    setLoadingDone(false);
+    // Reinitialiser le backend — attendre la confirmation
+    try {
+      await fetch(`${API_URL}/api/reset`, { method: 'POST' });
+    } catch { /* ignore */ }
   };
+
+  // Reset backend au chargement de la page
+  useEffect(() => {
+    handleFullReset();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const nbSelections = items.filter(i => i.included).length;
   const nbTotal = items.length;
@@ -257,6 +282,8 @@ export default function App() {
         nbSelections={nbSelections} nbAnalyses={nbAnalyses} nbCoupons={nbCoupons}
         targetOddsEnabled={targetOddsEnabled} targetOddsValue={targetOddsValue}
         multiSelParMatch={multiSelParMatch}
+        matchFilter={matchFilter}
+        onMatchFilter={setMatchFilter}
         onTargetOddsToggle={setTargetOddsEnabled} onTargetOddsValue={setTargetOddsValue}
         onMultiSelToggle={setMultiSelParMatch}
         onAddCaptures={handleAddCaptures} onFullReset={handleFullReset}
@@ -306,14 +333,20 @@ export default function App() {
         {/* Tab: Confirmation */}
         {activeTab === 'confirm' && (
           <div className="tab-content">
-            {/* Drop zone visible quand pas de matchs OU en mode ajout */}
+            {/* Drop zone visible quand pas de matchs OU en mode ajout (mais pas pendant l'extraction) */}
             {(matches.length === 0 || addingCaptures) && !loading && (
-              <div className={`drop-zone ${dragOver ? 'drag-over' : ''}`} onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop} onClick={() => fileInputRef.current?.click()}>
+              <div className={`drop-zone ${dragOver ? 'drag-over' : ''}`} onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop} onClick={(e) => { e.stopPropagation(); fileInputRef.current?.click(); }}>
                 <div className="drop-zone-content">
                   <span className="drop-zone-icon">📸</span>
-                  <p>Glissez vos captures BetPawa ici</p>
+                  <p>{addingCaptures ? 'Ajoutez des captures supplementaires' : 'Glissez vos captures BetPawa ici'}</p>
                   <p className="drop-zone-hint">ou cliquez pour parcourir (PNG, JPEG)</p>
                 </div>
+              </div>
+            )}
+            {/* Upload button toujours visible quand on est en mode ajout et que le drop zone est masque par loading=false */}
+            {addingCaptures && loading && (
+              <div style={{ textAlign: 'center', padding: '12px', color: '#888' }}>
+                ⏳ Extraction en cours, vous pourrez ajouter plus de captures apres...
               </div>
             )}
 
