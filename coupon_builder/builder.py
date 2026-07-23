@@ -80,7 +80,12 @@ Ne mets JAMAIS un 1X2 dans le profil PRUDENT si les données sont faibles.
 
 ### Phase 3 — GESTION DES COTES
 1. Utilise EXACTEMENT les cotes des opportunités fournies. N'invente rien.
-2. Si une cote cible est spécifiée dans le contexte, essaie de t'en approcher.
+2. **COTE CIBLE :** Si le contexte contient "cote_cible", c'est TA PRIORITÉ. Tu dois :
+   - Calculer rapidement la cote combinée approximative de chaque coupon.
+   - Choisir les sélections dont la cote combinée est LA PLUS PROCHE de la cote cible.
+   - Si la cote cible est 5.0, vise entre 4.0 et 6.5. Ne propose pas un coupon à 1.50 ni à 25.00.
+   - Pour t'approcher d'une cote de 5.0 avec 3 sélections, choisis des cotes autour de 1.70.
+   - Pour t'approcher de 10.0 avec 3 sélections, choisis des cotes autour de 2.15.
 3. Cote par sélection max : prudent 2.50, équilibré 4.00, audacieux 6.00.
 
 ### Phase 4 — PROFILS
@@ -519,7 +524,7 @@ class CouponBuilderLLM:
                 system_prompt=COUPON_BUILDER_SYSTEM_PROMPT,
                 user_message=json.dumps(input_data, ensure_ascii=False, indent=2),
                 max_tokens=4096,
-                temperature=0.3,
+                temperature=0.7,
             )
             coupons_llm = self._parse_llm_response(response.content, opportunities, comp_map)
         except Exception as e:
@@ -689,6 +694,8 @@ class CouponBuilderLLM:
             "total_opportunites": len(opportunites_llm),
             "nombre_matchs": len(resumes_matchs),
             "regle": "1 sélection par match par coupon. Max 1 par compétition.",
+            "cycle_id": __import__('uuid').uuid4().hex[:8],
+            "note": "Ce cycle est INDÉPENDANT des précédents. Varie tes choix. Ne reproduis pas les mêmes coupons qu'avant.",
         }
         # Ajouter l'objectif de cote si configuré
         if getattr(self, '_target_enabled', False):
