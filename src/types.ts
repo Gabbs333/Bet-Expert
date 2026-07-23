@@ -47,6 +47,7 @@ export interface CouponSelection {
   match: string;
   marche: string;
   selection: string;
+  cible: string | null;
   cote: number;
 }
 

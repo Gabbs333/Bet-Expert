@@ -50,7 +50,11 @@ export const CouponList: React.FC<Props> = ({ coupons, builderSource }) => {
           <ul className="coupon-selections">
             {c.selections.map((s, si) => (
               <li key={si}>
-                <strong>{s.match}</strong> — {s.marche} : {s.selection} @{s.cote}
+                <strong>{s.match}</strong>{' '}
+                — <span className="coupon-marche">{s.marche}</span>
+                {s.cible ? <span className="coupon-cible"> [{s.cible}]</span> : ''}
+                : <span className="coupon-selection">{s.selection}</span>
+                {' '}@<span className="coupon-cote">{s.cote.toFixed(2)}</span>
               </li>
             ))}
           </ul>
