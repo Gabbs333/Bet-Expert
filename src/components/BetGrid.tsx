@@ -85,7 +85,7 @@ export const BetGrid: React.FC<Props> = ({ market, onCoteChange, onToggle }) => 
           <table className="bet-combined-table">
             <thead>
               <tr>
-                <th className="bet-corner-cell"></th>
+                <th className="bet-corner-cell">Cible</th>
                 {market.columns.map((col, ci) => (
                   <th key={ci} className="bet-col-header">{col}</th>
                 ))}
@@ -97,12 +97,13 @@ export const BetGrid: React.FC<Props> = ({ market, onCoteChange, onToggle }) => 
                   <td className="bet-row-label">{row.cible}</td>
                   {market.columns.map((col, ci) => {
                     const cell = row.cells.find(c => c.selection === col);
-                    if (!cell || cell.uid === '') {
-                      return <td key={ci} className="bet-empty-cell">—</td>;
-                    }
                     return (
-                      <td key={ci} className="bet-grid-cell">
-                        <BetCell cell={cell} onCoteChange={onCoteChange} onToggle={onToggle} />
+                      <td key={ci} className={cell && cell.uid ? 'bet-grid-cell' : 'bet-empty-cell'}>
+                        {cell && cell.uid ? (
+                          <BetCell cell={cell} onCoteChange={onCoteChange} onToggle={onToggle} />
+                        ) : (
+                          <span className="bet-empty-text">—</span>
+                        )}
                       </td>
                     );
                   })}
