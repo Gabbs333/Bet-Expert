@@ -376,13 +376,59 @@ class VisionExtractionAgent(BaseAgent):
     def _merge_split_combined_markets(
         self, items: list[ExtractionVisionItem],
     ) -> list[ExtractionVisionItem]:
-        """Fusionne les marches combines que Llama aurait eclates.
-
-        Pattern: sections "Plus de X.Y", "Moins de X.Y" avec 3 selections (1,X,2)
-        qui devraient etre sous un seul marche "1X2 et Plus de/Moins de".
-        """
+        """Fusionne les marches combines eclates + filtre les selections invalides."""
         if not items:
             return items
+
+        # 1. Filtrer les selections invalides selon le type de marche
+        items = self._filter_invalid_selections(items)
+
+        # 2. Fusionner les fragments Over/Under
+        items = self._do_merge_fragments(items)
+
+        return items
+
+    def _filter_invalid_selections(
+        self, items: list[ExtractionVisionItem],
+    ) -> list[ExtractionVisionItem]:
+        """Supprime les items avec des selections visiblement hallucinees."""
+        valid_1x2 = {"1", "x", "2"}
+        valid_dc = {"1x", "12", "x2"}
+        valid_btts = {"oui", "non", "yes", "no"}
+
+        filtered = []
+        removed = 0
+        for item in items:
+            marche_lower = item.marche.lower()
+            sel_lower = item.selection.lower().strip()
+
+            # Pour les marches bases 1X2, seules les selections 1/X/2 sont valides
+            if any(kw in marche_lower for kw in ("1x2", "resultat", "full time result")):
+                if sel_lower not in valid_1x2:
+                    removed += 1
+                    continue
+
+            # Pour Double Chance
+            if "double chance" in marche_lower or "dc" in marche_lower.split("_") if "_" in marche_lower else False:
+                if sel_lower not in valid_dc and sel_lower not in valid_1x2:
+                    removed += 1
+                    continue
+
+            # Pour BTTS
+            if "btts" in marche_lower or "both teams" in marche_lower:
+                if sel_lower not in valid_btts and sel_lower not in valid_1x2 and sel_lower not in valid_dc:
+                    # Si c'est un marche combine 1X2_BTTS, les selections sont 1/X/2
+                    pass  # On garde, car la selection peut etre le marche principal
+
+            filtered.append(item)
+
+        if removed > 0:
+            logger.info("Filtrage: %d selections invalides supprimees (hallucinations)", removed)
+        return filtered
+
+    def _do_merge_fragments(
+        self, items: list[ExtractionVisionItem],
+    ) -> list[ExtractionVisionItem]:
 
         over_under_fragment = re.compile(
             r'^(plus\s+de|moins\s+de|over|under)\s+\d+[\.\,]?\d*$', re.IGNORECASE
