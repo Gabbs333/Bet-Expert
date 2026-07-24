@@ -228,11 +228,11 @@ export default function App() {
     setStatsUploading(true);
     try {
       const formData = new FormData();
-      formData.append('file', e.target.files[0]);
+      for (const file of e.target.files) formData.append('files', file);
       const resp = await fetch(`${API_URL}/api/stats`, { method: 'POST', body: formData });
       if (resp.ok) {
         const data = await resp.json();
-        setError(`📊 Stats enregistrées pour ${data.match || 'le match'}. Lancez l'analyse.`);
+        setError(`📊 ${data.length} stats enregistrées. Lancez l'analyse.`);
       } else {
         setError('Erreur extraction stats');
       }
@@ -329,7 +329,7 @@ export default function App() {
               {statsUploading ? '⏳ Stats...' : '📊 Stats'}
             </button>
             <input ref={fileInputRef} type="file" accept="image/*" multiple style={{ display: 'none' }} onChange={handleFileSelect} />
-            <input ref={statsInputRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={handleStatsUpload} />
+            <input ref={statsInputRef} type="file" accept="image/*" multiple style={{ display: 'none' }} onChange={handleStatsUpload} />
           </div>
         </header>
 
