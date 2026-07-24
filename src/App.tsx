@@ -19,6 +19,7 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const statsInputRef = useRef<HTMLInputElement>(null);
 
   // --- Progression (polling) ---
   const [progress, setProgress] = useState({ processed: 0, total: 0, status: 'idle' as string });
@@ -220,6 +221,29 @@ export default function App() {
     if (e.target.files?.length) { uploadFiles(e.target.files); e.target.value = ''; }
   };
 
+  // --- Upload stats ---
+  const [statsUploading, setStatsUploading] = useState(false);
+  const handleStatsUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!e.target.files?.length) return;
+    setStatsUploading(true);
+    try {
+      const formData = new FormData();
+      formData.append('file', e.target.files[0]);
+      const resp = await fetch(`${API_URL}/api/stats`, { method: 'POST', body: formData });
+      if (resp.ok) {
+        const data = await resp.json();
+        setError(`📊 Stats enregistrées pour ${data.match || 'le match'}. Lancez l'analyse.`);
+      } else {
+        setError('Erreur extraction stats');
+      }
+    } catch {
+      setError('Erreur upload stats');
+    } finally {
+      setStatsUploading(false);
+      e.target.value = '';
+    }
+  };
+
   // ================================================================
   // Analyse
   // ================================================================
@@ -301,7 +325,11 @@ export default function App() {
             <button className="btn-upload" onClick={() => fileInputRef.current?.click()} disabled={loading}>
               {loading ? '⏳ Extraction en cours...' : '📤 Upload captures'}
             </button>
+            <button className="btn-upload btn-stats" onClick={() => statsInputRef.current?.click()} disabled={statsUploading}>
+              {statsUploading ? '⏳ Stats...' : '📊 Stats'}
+            </button>
             <input ref={fileInputRef} type="file" accept="image/*" multiple style={{ display: 'none' }} onChange={handleFileSelect} />
+            <input ref={statsInputRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={handleStatsUpload} />
           </div>
         </header>
 
