@@ -584,7 +584,7 @@ class CouponBuilderLLM:
             response = await self._provider.generate_text(
                 system_prompt=COUPON_BUILDER_SYSTEM_PROMPT,
                 user_message=json.dumps(input_data, ensure_ascii=False, indent=2),
-                max_tokens=4096,
+                max_tokens=8192,
                 temperature=0.2,
             )
             coupons_llm = self._parse_llm_response(response.content, opportunities, comp_map)
