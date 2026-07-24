@@ -29,7 +29,7 @@ export const Sidebar: React.FC<Props> = ({
   return (
     <aside className="sidebar">
       <div className="sidebar-brand">
-        <h2>⚽ Bet Expert v5</h2>
+        <h2>⚽ Le Parieur de Luxe</h2>
         {hasExistingItems && (
           <span className="sidebar-subtitle">Cycle en cours — {nbSelections} selections</span>
         )}

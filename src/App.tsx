@@ -292,7 +292,7 @@ export default function App() {
 
       <div className="app-main-area">
         <header className="app-header">
-          <h1>⚽ Bet Expert</h1>
+          <h1>⚽ Le Parieur de Luxe</h1>
           <div className="app-header-actions">
             <div className="app-tabs">
               <button className={`app-tab ${activeTab === 'confirm' ? 'active' : ''}`} onClick={() => setActiveTab('confirm')}>📋 Confirmation</button>
