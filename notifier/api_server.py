@@ -35,7 +35,7 @@ from pydantic import BaseModel
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 
-app = FastAPI(title="Bet Expert API", version="5.0.0")
+app = FastAPI(title="Le Parieur de Luxe", version="5.0.0")
 
 app.add_middleware(
     CORSMiddleware,
