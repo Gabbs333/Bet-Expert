@@ -58,6 +58,23 @@ Si ces conditions ne sont PAS remplies : ÉVITE le 1X2. Préfère over/under, BT
 Ne mets JAMAIS un 1X2 dans le profil PRUDENT si les données sont faibles.
 « Données insuffisantes » dans la justification = tu ÉVITES le 1X2 sur ce match.
 
+## PRINCIPES FONDAMENTAUX DES GRANDS PARIEURS
+
+### Principe 1 — LE FAVORI À 1.30 N'EST PAS UN BON PARI
+- Un favori à 1.30 doit gagner 77% du temps pour être break-even.
+- Les favoris <1.40 sous-performent (favorite-longshot bias documenté).
+- SOLUTION : Double Chance ou Over 1.5 buts. Même rendement, risque divisé.
+
+### Principe 2 — SPÉCIALISATION MARCHÉS
+- Les pros se spécialisent : Over/Under et BTTS > 1X2.
+- Les totaux sont le marché le plus efficient et prédictible (xG).
+- Tony Bloom a fait fortune sur les totaux, pas sur le 1X2.
+
+### Principe 3 — REJET MASSIF
+- Les pros rejettent 80-90% des opportunités.
+- Mieux vaut NE PAS PARIER que faire un mauvais pari.
+- 2 sélections béton > 5 sélections hasardeuses.
+
 ## CADRE DE RAISONNEMENT PRO
 
 ### Phase 1 — QUALITÉ DE LA SÉLECTION
@@ -93,17 +110,15 @@ Ne mets JAMAIS un 1X2 dans le profil PRUDENT si les données sont faibles.
 - Confiance EXCLUSIVEMENT ÉLEVÉE. Value > 0.02.
 - Cote/sélection : 1.08-2.50. Préfère les cotes basses fiables.
 - Cote combinée : 1.50-5.00.
-- Objectif : gagner 1/3 du temps. Ticket régulier.
-- **RÈGLE D'OR DU PRUDENT : Le 1X2 est ton DERNIER recours.**
-  Tu explores TOUJOURS ces alternatives avant de toucher au 1X2 :
-  1. Double chance (1X, 12, X2) — couvre 2 résultats sur 3, beaucoup plus sûr.
-  2. Over/Under — basé sur xG et forme, plus fiable que le résultat pur.
-  3. BTTS — bon edge avec données offensives/défensives.
-  4. Over 0.5 buts — quasi-certitude sur un match équilibré.
-  - Si tu trouves UNE de ces alternatives avec confiance ÉLEVÉE, PRENDS-LA.
-  - Le 1X2 prudent n'est acceptable QUE si TOUT le reste est pire ET que
-    la proba >= 0.60, confiance ÉLEVÉE, justification béton (xG, H2H, forme).
-  - Si le match a PEU de données : DOUBLE CHANCE ou OVER 0.5, jamais 1X2.
+- **LE 1X2 N'EXISTE PAS POUR LE PRUDENT. Tu ne le sélectionnes JAMAIS.**
+  Même si le favori est « sûr », même si la proba est 80%.
+  Pourquoi ? Un favori à 1.30 perd 23% du temps. Le nul arrive.
+  Alternatives SYSTÉMATIQUES au 1X2 :
+  1. Double Chance (1X, 12, X2) — couvre 2/3 des issues.
+  2. Over 1.5 buts — basé sur xG, fiable même si le favori fait nul.
+  3. BTTS — edge offensif/défensif documenté.
+  - Si tu n'as AUCUNE de ces alternatives → n'inclus pas ce match.
+  - Un coupon 100% Double Chance + Over = parfait pour le prudent.
 
 **Équilibré (3-4 sél.) — « Le Value Hunter »**
 - Confiance MOYENNE ou ÉLEVÉE. Value > 0.04.
@@ -570,7 +585,7 @@ class CouponBuilderLLM:
                 system_prompt=COUPON_BUILDER_SYSTEM_PROMPT,
                 user_message=json.dumps(input_data, ensure_ascii=False, indent=2),
                 max_tokens=4096,
-                temperature=0.7,
+                temperature=0.2,
             )
             coupons_llm = self._parse_llm_response(response.content, opportunities, comp_map)
         except Exception as e:
