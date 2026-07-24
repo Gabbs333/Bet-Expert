@@ -239,67 +239,70 @@ class StatsUploadResponse(BaseModel):
     raw_text: str = ""
 
 
-@app.post("/api/stats", response_model=StatsUploadResponse)
-async def upload_stats(file: UploadFile = File(...)):
-    """Upload une capture de statistiques (xG, forme, H2H) pour enrichir l'analyse."""
-    if not file.filename:
-        raise HTTPException(status_code=400, detail="Fichier requis")
+@app.post("/api/stats", response_model=List[StatsUploadResponse])
+async def upload_stats(files: List[UploadFile] = File(...)):
+    """Upload des captures de statistiques (xG, forme, H2H) pour enrichir l'analyse."""
+    if not files:
+        raise HTTPException(status_code=400, detail="Fichiers requis")
     
-    ext = Path(file.filename).suffix or ".png"
-    safe_name = f"stats_{uuid.uuid4().hex}{ext}"
-    temp_dir = tempfile.mkdtemp(prefix="betexpert_stats_")
-    dest = os.path.join(temp_dir, safe_name)
+    results = []
+    orch = _get_orchestrator()
     
-    try:
-        with open(dest, "wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
+    for file in files:
+        if not file.filename:
+            continue
         
-        # Extraire les stats via Llama Vision
-        from agents.extraction_vision import VisionExtractionAgent
-        orch = _get_orchestrator()
-        
-        stats_prompt = (
-            "Extract ALL statistics from this bookmaker stats screenshot.\n"
-            "Return JSON with these fields if visible:\n"
-            "- equipe_domicile, equipe_exterieur\n"
-            "- xg_domicile, xg_exterieur (expected goals)\n"
-            "- forme_domicile, forme_exterieur (last 5 results: W/D/L)\n"
-            "- h2h (head to head summary)\n"
-            "- blessures (injuries/suspensions)\n"
-            "- possession_moyenne, tirs_par_match, corners_par_match\n"
-            "- classement (league position)\n"
-            "Output ONLY valid JSON, no markdown."
-        )
-        
-        response = await orch.vision_agent.provider.generate_vision(
-            system_prompt="You are a sports stats OCR. Extract precisely.",
-            user_text=stats_prompt,
-            images=[dest],
-            max_tokens=2048,
-        )
-        
-        raw = response.content.strip()
-        if raw.startswith("```"):
-            raw = raw.split("\n", 1)[-1].rsplit("```", 1)[0]
+        ext = Path(file.filename).suffix or ".png"
+        safe_name = f"stats_{uuid.uuid4().hex}{ext}"
+        temp_dir = tempfile.mkdtemp(prefix="betexpert_stats_")
+        dest = os.path.join(temp_dir, safe_name)
         
         try:
-            stats = json.loads(raw)
-        except json.JSONDecodeError:
-            stats = {"raw_text": raw}
-        
-        # Stocker les stats dans l'orchestrateur pour le prochain cycle d'analyse
-        match_name = f"{stats.get('equipe_domicile', '')} vs {stats.get('equipe_exterieur', '')}"
-        if match_name.strip() != " vs ":
-            orch._stats_cache = getattr(orch, '_stats_cache', {})
-            orch._stats_cache[match_name] = stats
-            logger.info("Stats stockées pour %s", match_name)
-        
-        return StatsUploadResponse(match=match_name, stats=stats, raw_text=raw[:500])
-    except Exception as e:
-        logger.exception("Erreur extraction stats")
-        raise HTTPException(status_code=500, detail=str(e))
-    finally:
-        shutil.rmtree(temp_dir, ignore_errors=True)
+            with open(dest, "wb") as buffer:
+                shutil.copyfileobj(file.file, buffer)
+            
+            stats_prompt = (
+                "Extract ALL statistics from this bookmaker stats screenshot.\n"
+                "Return JSON with these fields if visible:\n"
+                "- equipe_domicile, equipe_exterieur\n"
+                "- xg_domicile, xg_exterieur (expected goals)\n"
+                "- forme_domicile, forme_exterieur (last 5 results: W/D/L)\n"
+                "- h2h (head to head summary)\n"
+                "- blessures (injuries/suspensions)\n"
+                "- possession_moyenne, tirs_par_match, corners_par_match\n"
+                "- classement (league position)\n"
+                "Output ONLY valid JSON, no markdown."
+            )
+            
+            response = await orch.vision_agent.provider.generate_vision(
+                system_prompt="You are a sports stats OCR. Extract precisely.",
+                user_text=stats_prompt,
+                images=[dest],
+                max_tokens=2048,
+            )
+            
+            raw = response.content.strip()
+            if raw.startswith("```"):
+                raw = raw.split("\n", 1)[-1].rsplit("```", 1)[0]
+            
+            try:
+                stats = json.loads(raw)
+            except json.JSONDecodeError:
+                stats = {"raw_text": raw}
+            
+            match_name = f"{stats.get('equipe_domicile', '')} vs {stats.get('equipe_exterieur', '')}"
+            if match_name.strip() != " vs ":
+                orch._stats_cache = getattr(orch, '_stats_cache', {})
+                orch._stats_cache[match_name] = stats
+                logger.info("Stats stockées pour %s", match_name)
+            
+            results.append(StatsUploadResponse(match=match_name, stats=stats, raw_text=raw[:500]))
+        except Exception as e:
+            logger.exception("Erreur extraction stats")
+        finally:
+            shutil.rmtree(temp_dir, ignore_errors=True)
+    
+    return results
 
 
 @app.post("/api/analyze", response_model=AnalyseResponse)
