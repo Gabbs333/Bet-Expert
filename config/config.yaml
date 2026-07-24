@@ -164,7 +164,7 @@ llm:
     deepseek:
       api_key_env: "DEEPSEEK_API_KEY"
       base_url: "https://api.deepseek.com/v1"
-      model_text: "deepseek-chat"
+      model_text: "deepseek-v4-pro"
       model_vision: "deepseek-chat"
       pricing: { input_per_mtok: 0.27, output_per_mtok: 1.10 }
     zhipu:
