@@ -677,6 +677,13 @@ class VisionExtractionAgent(BaseAgent):
 
     def _make_item(self, dom: str, ext: str, comp: str, heure: str,
                    marche: str, cible: str | None, sel: str, cote: float) -> ExtractionVisionItem:
+        # Nettoyer la cible : filtrer les periodes ("Fin de Match" n'est pas une cible)
+        if cible:
+            cible_lower = cible.lower().strip()
+            periodes = {"fin de match", "full time", "1ere mi-temps", "1ere mi-temps",
+                       "1st half", "2eme mi-temps", "2nd half", "mi-temps"}
+            if cible_lower in periodes:
+                cible = None
         return ExtractionVisionItem(
             equipe_domicile_texte_brut=dom,
             equipe_exterieure_texte_brut=ext,

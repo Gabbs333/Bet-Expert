@@ -88,6 +88,9 @@ SECTION: Exact Market Title as written on the header bar
 7. **IGNORE these non-market sections:** "Head to Head", "H2H", "Form", "Team Stats", "Matches", "Standings", "Lineup", "Player Stats", "Match Stats", "Confrontations", "Classement", "Composition"
 8. **Never confuse** match header info (competition, teams, date) with market sections
 9. **Do NOT add both a "Target, Selection" AND a "Selection" line for the same cell** — each cell = exactly one line
+9. **The SECTION title may include a period after "|" (ex: "1X2 | Fin de Match").**
+   The period ("Fin de Match", "1ere Mi-Temps") is NOT a target. It's metadata.
+   NEVER put "Fin de Match" as a target. The target is what's in the CELL, not the header.
 10. **Output plain text only** — no markdown, no JSON, no backticks, no explanations
 11. **Match header FIRST** — always start the output with MATCH:, COMPETITION:, HEURE:
 
