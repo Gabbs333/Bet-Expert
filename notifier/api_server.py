@@ -294,8 +294,36 @@ async def upload_stats(files: List[UploadFile] = File(...)):
             match_name = f"{stats.get('equipe_domicile', '')} vs {stats.get('equipe_exterieur', '')}"
             if match_name.strip() != " vs ":
                 orch._stats_cache = getattr(orch, '_stats_cache', {})
-                orch._stats_cache[match_name] = stats
-                logger.info("Stats stockées pour %s", match_name)
+                
+                # Fuzzy merge : chercher un match existant proche
+                dom_new = (stats.get('equipe_domicile') or '').lower().strip()
+                ext_new = (stats.get('equipe_exterieur') or '').lower().strip()
+                merged = False
+                for existing_key in list(orch._stats_cache.keys()):
+                    if " vs " in existing_key:
+                        parts = existing_key.split(" vs ", 1)
+                        dom_ex = parts[0].lower().strip()
+                        ext_ex = parts[1].lower().strip()
+                        # Match si les noms sont très proches (1-2 lettres de diff)
+                        dom_ok = (dom_new in dom_ex or dom_ex in dom_new or 
+                                  (len(dom_new) > 4 and len(dom_ex) > 4 and 
+                                   (dom_new[:5] == dom_ex[:5] or dom_new[-5:] == dom_ex[-5:])))
+                        ext_ok = (ext_new in ext_ex or ext_ex in ext_new or
+                                  (len(ext_new) > 4 and len(ext_ex) > 4 and
+                                   (ext_new[:5] == ext_ex[:5] or ext_new[-5:] == ext_ex[-5:])))
+                        if dom_ok and ext_ok:
+                            # Fusionner : ajouter les champs non nuls du nouveau dans l'existant
+                            existing = orch._stats_cache[existing_key]
+                            for k, v in stats.items():
+                                if v is not None and v != "" and (k not in existing or existing[k] is None or existing[k] == ""):
+                                    existing[k] = v
+                            logger.info("Stats fusionnées avec %s", existing_key)
+                            merged = True
+                            break
+                
+                if not merged:
+                    orch._stats_cache[match_name] = stats
+                    logger.info("Stats stockées pour %s", match_name)
             
             results.append(StatsUploadResponse(match=match_name, stats=stats, raw_text=raw[:500]))
         except Exception as e:
