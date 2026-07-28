@@ -13,6 +13,7 @@ Lancement :
 from __future__ import annotations
 
 import logging
+import json
 import os
 import shutil
 import sys
@@ -357,10 +358,24 @@ async def analyze(request: AnalyseRequest):
             # Enrichissement (avec stats uploadées si dispo)
             logger.info("Enrichissement %s vs %s...", dom, ext)
             try:
-                # Injecter les stats uploadées dans le contexte
+                # Injecter les stats uploadées dans le contexte (matching fuzzy)
                 stats_cache = getattr(orch, '_stats_cache', {})
-                stats_key = f"{dom} vs {ext}"
-                extra_context = stats_cache.get(stats_key, {})
+                extra_context = {}
+                # Chercher le match dans le cache avec fuzzy matching
+                dom_lower = dom.lower().strip()
+                ext_lower = ext.lower().strip()
+                for cache_key, cache_stats in stats_cache.items():
+                    if " vs " in cache_key:
+                        cache_parts = cache_key.split(" vs ", 1)
+                        cache_dom = cache_parts[0].lower().strip()
+                        cache_ext = cache_parts[1].lower().strip()
+                        # Match si les noms se contiennent mutuellement (tolérance OCR)
+                        dom_match = (dom_lower in cache_dom or cache_dom in dom_lower)
+                        ext_match = (ext_lower in cache_ext or cache_ext in ext_lower)
+                        if dom_match and ext_match:
+                            extra_context = cache_stats
+                            logger.info("Stats uploadees trouvees pour %s", match_name)
+                            break
                 
                 enriched = await orch.enrichment_agent.enrich_match_full(
                     equipe_domicile=dom,
@@ -369,10 +384,9 @@ async def analyze(request: AnalyseRequest):
                 )
                 analyst_input = enriched.to_analyst_input()
                 
-                # Fusionner les stats uploadées dans l'input analyste
+                # Fusionner les stats uploadées
                 if extra_context:
                     analyst_input["stats_uploadees"] = extra_context
-                    logger.info("Stats uploadees injectees pour %s", match_name)
             except Exception as e:
                 logger.warning("Enrichissement echec %s: %s", match_name, e)
                 from enrichment.match_context import AnalystInput
