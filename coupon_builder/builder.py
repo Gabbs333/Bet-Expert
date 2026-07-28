@@ -787,7 +787,8 @@ class CouponBuilderLLM:
     # ------------------------------------------------------------------
 
     def _parse_llm_response(
-        self, raw_content: str, opportunities: list[Opportunity]
+        self, raw_content: str, opportunities: list[Opportunity],
+        comp_map: dict[str, str] | None = None,
     ) -> list[CouponProposal]:
         """Parse la réponse JSON du LLM en CouponProposal."""
         content = raw_content.strip()
