@@ -144,15 +144,13 @@ class Orchestrator:
     def _init_enrichment() -> EnrichmentAgent:
         """Initialise l'agent d'enrichissement multi-sources.
 
-        Priorité : StatsBomb (xG) > FootballData > Odds-API >
-                   FBref (xG) > Kalshi > OddsPapi > Sportmonks >
-                   API-Football > News.
+        Priorite : Understat (xG, JSON) > FBref (xG, tables) >
+                   Kalshi (prediction) > APIs (FootballData, Odds, etc.) > News.
         """
         import os
         from enrichment.external_sources import (
             EnrichmentAgent,
             APIFootballSource,
-            FBrefSource,
             FlashscoreSource,
             FootballDataOrgSource,
             OddsAPISource,
@@ -160,57 +158,51 @@ class Orchestrator:
             SoccerDataXGSource,
             SofascoreSource,
             SportmonksSource,
-            UnderstatSource,
+        )
+        from enrichment.fbref_understat_sources import (
+            FBrefLightSource,
+            UnderstatLightSource,
         )
         from enrichment.kalshi_source import KalshiSource
         from enrichment.news_source import NewsEnrichmentSource
 
         sources = []
 
-        # Sofascore (tout-en-un : 30 matchs, xG, H2H, joueurs) ⭐
-        sources.append(SofascoreSource())
-        logger.info("Enrichissement : Sofascore activé (primaire)")
-        logger.info("Enrichissement : StatsBomb (xG) activé")
+        # 1. Understat Light — xG, forme, H2H (endpoint JSON, prioritaire)
+        sources.append(UnderstatLightSource())
+        logger.info("Enrichissement : Understat Light active")
 
-        # FBref via soccerdata (xG avancé — désactivé car bloque l'import)
-        # L'import de soccerdata peut bloquer indéfiniment à cause de
-        # dépendances lourdes (lxml, pandas). Réactivé quand stable.
-        # try:
-        #     sources.append(FBrefSource())
-        #     logger.info("Enrichissement : FBref (xG) activé")
-        # except Exception as e:
-        #     logger.info("Enrichissement : FBref indisponible (%s)", e)
-        logger.info("Enrichissement : FBref désactivé (import soccerdata bloquant)")
+        # FBref Light - desactive temporairement (pandas lent sur disque externe)
+        # sources.append(FBrefLightSource())
+        # logger.info("Enrichissement : FBref Light active")
 
-        # Football-Data.org (gratuit, 10 req/min)
+        # 3. Kalshi — marches predictifs (sentiment du marche)
+        sources.append(KalshiSource())
+        logger.info("Enrichissement : Kalshi active")
+
+        # 4. Sources avec API key (optionnelles, usage conditionnel)
+        if os.getenv("SOFASCORE_API_KEY"):
+            sources.append(SofascoreSource())
+            logger.info("Enrichissement : Sofascore active")
         if os.getenv("FOOTBALLDATA_API_KEY"):
             sources.append(FootballDataOrgSource())
-            logger.info("Enrichissement : FootballData.org activé")
-
-        # Odds-API (cotes en direct)
+            logger.info("Enrichissement : FootballData.org active")
         if os.getenv("ODDSAPI_KEY"):
             sources.append(OddsAPISource())
-            logger.info("Enrichissement : Odds-API activé")
-
-        # Kalshi (marchés prédictifs)
-        sources.append(KalshiSource())
-        logger.info("Enrichissement : Kalshi activé")
-
-        # OddsPapi (historique des cotes)
+            logger.info("Enrichissement : Odds-API active")
         if os.getenv("ODDSPAPI_KEY"):
             sources.append(OddsPapiSource())
-            logger.info("Enrichissement : OddsPapi activé")
-
+            logger.info("Enrichissement : OddsPapi active")
         if os.getenv("SPORTMONKS_API_TOKEN"):
             sources.append(SportmonksSource())
-            logger.info("Enrichissement : Sportmonks activé")
-
+            logger.info("Enrichissement : Sportmonks active")
         if os.getenv("ENRICHMENT_API_KEY"):
             sources.append(APIFootballSource())
-            logger.info("Enrichissement : API-Football activé")
+            logger.info("Enrichissement : API-Football active")
 
+        # 5. News — fallback, dernier recours
         sources.append(NewsEnrichmentSource())
-        logger.info("Enrichissement : News activé")
+        logger.info("Enrichissement : News active")
 
         return EnrichmentAgent(sources=sources)
 

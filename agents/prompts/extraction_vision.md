@@ -21,6 +21,18 @@ Every betting cell has exactly TWO visual zones, side by side:
 | LEFT side | GRAY / dark background | TARGET (sub-market label) |
 | RIGHT side | WHITE / light background | ODDS (decimal number) |
 
+**READ ODDS WITH EXTREME PRECISION — THIS IS THE MOST IMPORTANT PART.**
+The odds are ALWAYS on the RIGHT/WHITE side of each cell.
+
+Precision rules:
+- Each digit matters. 1.40 is NOT 1.04. 1.85 is NOT 1.58. 7.49 is NOT 7.94.
+- Look carefully at decimal point position. 1.40 vs 14.0 — the point matters.
+- If a number is blurry, compare it with neighboring cells for context.
+- Odds with 3+ decimal places (like 1.444) should be rounded to 2 decimals (1.44).
+- Typical BetPawa odds range: 1.01 to 50.0. If you read 101.0, it's probably 1.01 (check decimal).
+- Use number SENSE CHECK: if adjacent cells show 1.40, 7.49, 14.12, then a cell showing 4.01 is plausible but 40.1 is not.
+- FOR SIMPLE 1X2 markets: odds should be DISTINCT (1: ~1.50-2.50, X: ~3.00-4.50, 2: ~3.50-8.00 typically). If all three odds cluster around the same value (e.g., 1.85, 1.90, 1.95), you have MISREAD — re-examine.
+
 Examples of cells:
 - `[GRAY: Plus de 1.5] [WHITE: 1.40]`
 - `[GRAY: Oui] [WHITE: 2.10]`

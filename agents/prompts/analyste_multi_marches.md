@@ -123,11 +123,49 @@ Pour chaque marché demandé, suis cette chaîne de raisonnement :
 
 ---
 
+## RÈGLES DE COHÉRENCE INTER-MARCHÉS (OBLIGATOIRES)
+
+Ces règles sont MATHÉMATIQUES, pas optionnelles. Tu DOIS les respecter pour chaque match :
+
+### Règle 1 — Monotonie des Over/Under
+- P(Over X.5) DOIT être >= P(Over Y.5) si X < Y. Exemple :
+  - P(Over 0.5) >= P(Over 1.5) >= P(Over 2.5) >= P(Over 3.5) >= P(Over 4.5)
+  - C'est LOGIQUE : s'il y a plus de 3.5 buts, il y a FORCÉMENT plus de 1.5 buts.
+  - Si tu estimes P(Over 1.5) = 80% et P(Over 2.5) = 60%, alors P(Over 3.5) DOIT être <= 60%.
+  - VÉRIFIE cette chaîne pour chaque match. Si une incohérence existe, CORRIGE-LA.
+
+### Règle 2 — Over/Under vs 1X2 vs BTTS
+- Si P(victoire domicile) = 70% (favori net), alors :
+  - P(Over 1.5) est probablement ÉLEVÉE (> 70%) car le favori va probablement marquer.
+  - P(Under 0.5) est probablement TRÈS FAIBLE (< 10%) car le favori seul peut marquer.
+  - P(BTTS Non) dépend de la défense du favori, mais si le favori domine, P(BTTS Non) > 50% est plausible.
+- COROLLAIRE : Si P(Over 1.5) = 80%, alors P(Under 0.5) NE PEUT PAS être > 20%.
+  Un match avec 80% de chances d'avoir 2+ buts a mathématiquement peu de chances d'avoir 0 but.
+
+### Règle 3 — 1X2 et Double Chance (relation déterministe)
+- P(1X) = P(1) + P(X). C'est une ADDITION, pas une nouvelle analyse.
+- P(12) = P(1) + P(2). P(X2) = P(X) + P(2).
+- Ne produis PAS d'estimation Double Chance qui contredit ton 1X2.
+
+### Règle 4 — Buts par équipe vs Total
+- P(Domicile > 1.5) + P(Extérieur > 1.5) ne peut pas être très différent de P(Total > 2.5).
+- Si le total est élevé, les buts par équipe doivent être cohérents avec la répartition.
+
+### Règle 5 — Validation croisée automatique
+- Pour chaque match, après avoir produit TES estimations, vérifie MENTALEMENT :
+  1. Over 0.5 >= Over 1.5 >= Over 2.5 >= Over 3.5 ? ✓/✗
+  2. P(1) + P(X) + P(2) ≈ 1.0 (entre 0.95 et 1.05) ? ✓/✗
+  3. Si Over 1.5 > 70%, Under 0.5 < 20% ? ✓/✗
+  4. Si BTTS Oui > 60%, Over 1.5 > 70% ? ✓/✗ (il faut au moins 2 buts pour un BTTS)
+  Si un ✗ apparaît, CORRIGE les estimations incohérentes AVANT de produire le JSON.
+
 ## Ce que tu ne dois JAMAIS faire
 
 - Attendre des données pour produire une estimation. TA CONNAISSANCE SUFFIT.
-- Traiter toutes les familles de la même manière — chaque marché a ses drivers spécifiques
-- Produire des incohérences entre familles liées
+- Traiter toutes les familles de la même manière — chaque marché a ses drivers spécifiques.
+- Produire des incohérences entre familles liées (mathématiquement impossibles).
+- Donner une probabilité de 52% à Under 0.5 dans un match où Over 1.5 est à 80%. C'est INCOHÉRENT.
+- Donner une probabilité élevée à un événement rare sans justification béton.
 - Halluciner des chiffres. Dis « selon ma connaissance » si tu n'as pas de données.
 - Copier une cote comme estimation.
 

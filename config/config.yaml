@@ -148,7 +148,7 @@ llm:
     max_tokens: 16384
     temperature: 0.0
     max_retries: 3
-    timeout_seconds: 180
+    timeout_seconds: 300
     retry_backoff_base: 2
   providers:
     anthropic:

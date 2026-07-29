@@ -680,9 +680,10 @@ class VisionExtractionAgent(BaseAgent):
         # Nettoyer la cible : filtrer les periodes ("Fin de Match" n'est pas une cible)
         if cible:
             cible_lower = cible.lower().strip()
-            periodes = {"fin de match", "full time", "1ere mi-temps", "1ere mi-temps",
-                       "1st half", "2eme mi-temps", "2nd half", "mi-temps"}
+            periodes = {"fin de match", "full time", "1ere mi-temps", "1st half", "2eme mi-temps", "2nd half", "mi-temps", "fin du match"}
             if cible_lower in periodes:
+                cible = None
+            elif any(p in cible_lower for p in ["fin de", "mi-temps", "half", "full time"]):
                 cible = None
         return ExtractionVisionItem(
             equipe_domicile_texte_brut=dom,

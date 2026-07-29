@@ -398,11 +398,15 @@ async def analyze(request: AnalyseRequest):
                         cache_dom = cache_parts[0].lower().strip()
                         cache_ext = cache_parts[1].lower().strip()
                         # Match si les noms se contiennent mutuellement (tolérance OCR)
-                        dom_match = (dom_lower in cache_dom or cache_dom in dom_lower)
-                        ext_match = (ext_lower in cache_ext or cache_ext in ext_lower)
+                        dom_match = (dom_lower in cache_dom or cache_dom in dom_lower or
+                                     (len(dom_lower) > 4 and len(cache_dom) > 4 and 
+                                      (dom_lower[:5] == cache_dom[:5] or dom_lower[-5:] == cache_dom[-5:])))
+                        ext_match = (ext_lower in cache_ext or cache_ext in ext_lower or
+                                     (len(ext_lower) > 4 and len(cache_ext) > 4 and
+                                      (ext_lower[:5] == cache_ext[:5] or ext_lower[-5:] == cache_ext[-5:])))
                         if dom_match and ext_match:
                             extra_context = cache_stats
-                            logger.info("Stats uploadees trouvees pour %s", match_name)
+                            logger.info("Stats uploadees trouvees pour %s (cache: %s)", match_name, cache_key)
                             break
                 
                 enriched = await orch.enrichment_agent.enrich_match_full(
@@ -415,13 +419,19 @@ async def analyze(request: AnalyseRequest):
                 # Fusionner les stats uploadées
                 if extra_context:
                     analyst_input["stats_uploadees"] = extra_context
+                    logger.info("Stats uploadees injectees dans analyst_input pour %s", match_name)
             except Exception as e:
-                logger.warning("Enrichissement echec %s: %s", match_name, e)
+                logger.warning("Enrichissement echec %s: %s, fallback AnalystInput", match_name, e)
                 from enrichment.match_context import AnalystInput
                 analyst_input = AnalystInput(
                     equipe_domicile=dom, equipe_exterieur=ext,
                     competition=comp,
                 )
+                # Injecter les stats même en fallback
+                if extra_context:
+                    analyst_input.stats_uploadees = extra_context
+                    logger.info("Stats uploadees injectees dans fallback AnalystInput pour %s", match_name)
+                analyst_input = analyst_input.to_dict()
 
             # Analyse 1X2
             try:
