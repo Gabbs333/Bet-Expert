@@ -1,4 +1,4 @@
-"""Serveur API FastAPI — Bet Expert.
+"""Serveur API FastAPI — Le Parieur de Luxe.
 
 Endpoints:
 - POST /api/extract : upload d'images, lance l'extraction, retourne les items
@@ -6,7 +6,7 @@ Endpoints:
 - GET  /api/health  : health check
 
 Lancement :
-    cd sports-betting-agent
+    cd le-parieur-de-luxe-agent
     python -m uvicorn notifier.api_server:app --host 0.0.0.0 --port 8501 --reload
 """
 
@@ -158,6 +158,185 @@ async def reset_orchestrator():
     _orchestrator = None
     logger.info("Orchestrator reinitialise")
     return {"status": "ok", "message": "Orchestrator reset"}
+
+
+# =============================================================================
+# SAF — Sportsbet Analytics Framework (Nouveaux endpoints)
+# =============================================================================
+
+
+class DiscoverRequest(BaseModel):
+    """Requête de découverte de matchs."""
+    date_preset: str = "today"  # "today", "tomorrow", "week", "weekend", ou "YYYY-MM-DD"
+    date_from: Optional[str] = None  # Prioritaire sur date_preset
+    date_to: Optional[str] = None
+    competitions: List[str] = []
+    max_matches: int = 20
+    auto_analyze: bool = False  # Si true, lance l'analyse SAF complète après découverte
+    timezone: str = "Europe/Paris"  # Fuseau horaire pour les heures de match (ex: "Africa/Douala")
+
+
+class DiscoveredMatchResponse(BaseModel):
+    equipe_domicile: str
+    equipe_exterieur: str
+    competition: str
+    date: str
+    coup_envoi: str
+    source: str
+
+
+class DiscoverResponse(BaseModel):
+    date_from: str
+    date_to: str
+    total_decouverts: int
+    matches: List[DiscoveredMatchResponse]
+    sources_utilisees: List[str] = []
+    timezone: str = "Europe/Paris"
+
+
+class SAFAnalyzeRequest(BaseModel):
+    """Requête d'analyse SAF complète."""
+    matches: List[DiscoveredMatchResponse]
+    target_odds_enabled: bool = False
+    target_odds_value: float = 5.0
+    risk_profile: str = "equilibre"  # "prudent", "equilibre", "audacieux"
+    date_preset: str = "today"  # Contexte temporel pour l'enrichissement
+    date_from: Optional[str] = None
+    date_to: Optional[str] = None
+
+
+class SAFAnalyzeResponse(BaseModel):
+    analyses_1x2: List[Analyse1X2Item] = []
+    analyses_multi: List[AnalyseMultiItem] = []
+    coupons: List[CouponResponse] = []
+    saf_scores: List[dict] = []  # Scores SAF par match
+    builder_source: str = ""
+    stats: dict = {}
+    errors: List[str] = []
+
+
+@app.post("/api/discover", response_model=DiscoverResponse)
+async def discover_matches(request: DiscoverRequest):
+    """Découvre les matchs à venir pour une période donnée (SAF Phase 0).
+    
+    Presets supportés : today, tomorrow, week, weekend
+    Ou date_from/date_to en ISO (YYYY-MM-DD).
+    """
+    try:
+        from agents.match_discovery import MatchDiscoveryAgent
+        from config.llm_provider import get_llm_provider
+        from config.loader import Config
+        
+        config = Config()
+        provider = get_llm_provider(config)
+        agent = MatchDiscoveryAgent(provider)
+        agent.timezone = request.timezone  # Configurer le fuseau horaire
+        
+        result, _ = await agent.discover_and_filter(
+            date_from=request.date_from,
+            date_to=request.date_to,
+            preset=request.date_preset,
+            competitions=request.competitions if request.competitions else None,
+            max_matches=request.max_matches,
+        )
+        
+        matches_resp = [
+            DiscoveredMatchResponse(
+                equipe_domicile=m.home_team,
+                equipe_exterieur=m.away_team,
+                competition=m.competition,
+                date=m.match_date,
+                coup_envoi=m.kickoff_time,
+                source=m.source,
+            )
+            for m in result.matches
+        ]
+        
+        logger.info("SAF Discover: %d matchs trouvés pour %s → %s",
+                    len(matches_resp), result.date_from, result.date_to)
+        
+        return DiscoverResponse(
+            date_from=result.date_from,
+            date_to=result.date_to,
+            total_decouverts=len(matches_resp),
+            matches=matches_resp,
+            sources_utilisees=result.sources_used,
+            timezone=request.timezone,
+        )
+    except Exception as e:
+        logger.exception("Erreur découverte matchs")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/analyze-saf", response_model=SAFAnalyzeResponse)
+async def analyze_saf(request: SAFAnalyzeRequest):
+    """Pipeline SAF complet — utilise SAFPipeline (parallèle, optimisé)."""
+    if not request.matches:
+        raise HTTPException(status_code=400, detail="Aucun match fourni")
+    
+    logger.info("SAF Analyze: %d matchs, risk=%s", len(request.matches), request.risk_profile)
+    
+    try:
+        orch = _get_orchestrator()
+        
+        from saf.pipeline import SAFPipeline
+        pipeline = SAFPipeline(orch)
+        
+        # Convertir les matchs découverts en dicts pour le pipeline
+        pre_discovered = [
+            {
+                "equipe_domicile": m.equipe_domicile,
+                "equipe_exterieur": m.equipe_exterieur,
+                "competition": m.competition,
+                "date": m.date,
+                "coup_envoi": m.coup_envoi,
+            }
+            for m in request.matches
+        ]
+        
+        result = await pipeline.run(
+            risk_profile=request.risk_profile,
+            max_matches=min(len(request.matches), 10),
+            target_odds_enabled=request.target_odds_enabled,
+            target_odds_value=request.target_odds_value,
+            pre_discovered=pre_discovered,
+            date_preset=request.date_preset,
+            date_from=request.date_from,
+            date_to=request.date_to,
+        )
+        
+        # Formater les coupons
+        coupons = []
+        for c in (result.coupons or []):
+            coupons.append(CouponResponse(
+                profil=c.profil_risque if hasattr(c, 'profil_risque') else "equilibre",
+                cote_combinee=c.cote_combinee if hasattr(c, 'cote_combinee') else 1.0,
+                probabilite_combinee=c.probabilite_combinee if hasattr(c, 'probabilite_combinee') else 0.5,
+                value_coupon=c.value_coupon if hasattr(c, 'value_coupon') else 0.0,
+                nb_selections=len(c.selections) if hasattr(c, 'selections') else 0,
+                avertissement_proba=getattr(c, 'avertissement_proba', False),
+                message_avertissement=getattr(c, 'message_avertissement', "") or "",
+                selections=[CouponSelection(
+                    match=s.match_id if hasattr(s, 'match_id') else "?",
+                    marche=s.marche if hasattr(s, 'marche') else "?",
+                    selection=s.selection if hasattr(s, 'selection') else "?",
+                    cible=s.cible if hasattr(s, 'cible') else None,
+                    cote=s.cote if hasattr(s, 'cote') else 1.0,
+                ) for s in (c.selections if hasattr(c, 'selections') else [])],
+            ))
+        
+        return SAFAnalyzeResponse(
+            analyses_1x2=result.analyses_1x2,
+            analyses_multi=result.analyses_multi,
+            coupons=coupons,
+            saf_scores=result.saf_scores,
+            builder_source=f"Le Parieur de Luxe SAF — {len(coupons)} coupons",
+            stats=result.stats,
+            errors=result.errors,
+        )
+    except Exception as e:
+        logger.exception("Erreur analyse SAF")
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 @app.get("/api/extract/progress")
@@ -433,6 +612,24 @@ async def analyze(request: AnalyseRequest):
                     logger.info("Stats uploadees injectees dans fallback AnalystInput pour %s", match_name)
                 analyst_input = analyst_input.to_dict()
 
+            # Recherche web autonome (supplémente les APIs — entre enrichissement et analyse)
+            try:
+                web_result = await orch.web_research.research(
+                    equipe_domicile=dom,
+                    equipe_exterieur=ext,
+                    competition=comp,
+                    existing_data=analyst_input,
+                )
+                if web_result and web_result.sources_visitees:
+                    web_context = orch.web_research.to_analyst_context(web_result)
+                    analyst_input["recherche_web"] = web_context
+                    logger.info("Web research OK pour %s: %d sources, %d actualites",
+                                match_name, len(web_result.sources_visitees), len(web_result.actualites))
+                else:
+                    logger.info("Web research pour %s: aucune donnee exploitable", match_name)
+            except Exception as e:
+                logger.warning("Web research echec pour %s: %s", match_name, e)
+
             # Analyse 1X2
             try:
                 result_1x2 = await orch.analyste_1x2.analyze(analyst_input)
@@ -466,7 +663,27 @@ async def analyze(request: AnalyseRequest):
             except Exception as e:
                 logger.warning("Multi echec %s: %s", match_name, e)
 
-            # Opportunites pour le coupon builder
+                # Si recherche web a des cotes, on les ajoute aux opportunités
+            if "recherche_web" in analyst_input:
+                web_context = analyst_input["recherche_web"]
+                for odd_group in web_context.get("odds_web", []):
+                    # Créer des opportunités à partir des cotes web
+                    for sel_name, sel_cote in odd_group.get("selections", {}).items():
+                        all_opportunities.append(Opportunity(
+                            match_id=match_name,
+                            marche=odd_group.get("marche", "web_odds"),
+                            selection=sel_name,
+                            cible=odd_group.get("cible"),
+                            cote=sel_cote,
+                            probabilite_estimee=0.5, # Sera ajusté par les analyses si disponibles
+                            probabilite_implicite=1.0 / sel_cote if sel_cote > 0 else 0.5,
+                            value=(0.5 * sel_cote) - 1, # Value par défaut
+                            niveau_confiance_analyse="moyen",
+                            niveau_confiance_extraction="eleve", # Web est jugé fiable
+                            niveau_risque_integrite="faible",
+                        ))
+
+            # Opportunites pour le coupon builder (existing BetPawa ones)
             from comparator.value_calculator import Opportunity
             for item in group["items"]:
                 cote = item.cote

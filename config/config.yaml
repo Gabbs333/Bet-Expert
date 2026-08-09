@@ -145,10 +145,10 @@ llm:
   provider: "deepseek"
   provider_vision: "nvidia"
   defaults:
-    max_tokens: 16384
+    max_tokens: 32768
     temperature: 0.0
     max_retries: 3
-    timeout_seconds: 300
+    timeout_seconds: 600
     retry_backoff_base: 2
   providers:
     anthropic:
@@ -166,7 +166,9 @@ llm:
       base_url: "https://api.deepseek.com/v1"
       model_text: "deepseek-v4-pro"
       model_vision: "deepseek-chat"
-      pricing: { input_per_mtok: 0.27, output_per_mtok: 1.10 }
+      thinking: enabled
+      reasoning_effort: high
+      pricing: { input_per_mtok: 0.435, output_per_mtok: 0.87 }
     zhipu:
       api_key_env: "ZHIPU_API_KEY"
       base_url: "https://open.bigmodel.cn/api/paas/v4"

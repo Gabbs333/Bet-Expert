@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Optional
 from agents.analyste_multi_marches import AnalysteMultiMarchesAgent
 from agents.analyste_principal import AnalystePrincipalAgent
 from agents.extraction_vision import VisionExtractionAgent
-from agents.web_research import WebResearchAgent
+from agents.web_research_v3 import WebResearchAgentV3
 from agents.schemas import (
     AnalysteMultiOutput,
     AnalystePrincipalOutput,
@@ -127,8 +127,8 @@ class Orchestrator:
         self.coupon_builder = CouponBuilder(self.config)
         self.extraction_validator = ExtractionValidator()
 
-        # Agent de recherche web (DeepSeek pour synthèse)
-        self.web_research = WebResearchAgent(self.provider)
+        # Agent de recherche web (DeepSeek v4 Pro, pattern ReAct)
+        self.web_research = WebResearchAgentV3(self.provider)
 
         self._matches: Dict[str, PipelineMatch] = {}
         self._competition_map: Dict[str, str] = {}  # match_id → competition
@@ -442,31 +442,35 @@ class Orchestrator:
                 )
                 data.match_id = match_id
 
-                # Aspect 2 : Recherche web (DeepSeek synthétise)
+                # Aspect 2 : Recherche web autonome (v3 — pattern ReAct, OpenAI-style)
                 try:
-                    web_info = await self.web_research.research_match(
+                    web_result = await self.web_research.research(
                         equipe_domicile=match.equipe_domicile_brut,
                         equipe_exterieur=match.equipe_exterieur_brut,
                         competition=match.competition_brut or "",
                     )
-                    if web_info:
-                        # Stocker les résultats de recherche web
-                        data.web_research = {
-                            k: v for k, v in web_info.items()
-                            if not k.startswith("_")
-                        }
-                        # Fusionner les infos clés
-                        if web_info.get("enjeu_match"):
-                            data.enjeu = data.enjeu or web_info["enjeu_match"]
-                        if web_info.get("blessures_absents"):
-                            for b in web_info.get("blessures_absents", []):
-                                if b not in data.effectif_domicile.blessures:
-                                    data.effectif_domicile.blessures.append(b)
-                        if web_info.get("forme_domicile") and not data.forme_domicile.derniers_matchs:
-                            data.donnees_manquantes.append("forme web uniquement")
-                        logger.info("  Web research: %d snippets", web_info.get("_raw_snippets", 0))
+                    if web_result and web_result.sources_visitees:
+                        web_context = self.web_research.to_analyst_context(web_result)
+                        data.web_research = web_context
+                        # Fusionner les infos clés v3
+                        if web_result.context_notes:
+                            data.enjeu = data.enjeu or web_result.context_notes
+                        if web_result.h2h_summary:
+                            data.donnees_manquantes.append(
+                                f"web: H2H disponible"
+                            )
+                        if web_result.odds_1x2:
+                            data.donnees_manquantes.append(
+                                f"web: {len(web_result.odds_1x2)} cotes 1X2"
+                            )
+                        if web_result.recent_form_home or web_result.recent_form_away:
+                            data.donnees_manquantes.append(
+                                f"web: forme récente disponible"
+                            )
+                        logger.info("  Web research v3: %d sources, %d itérations",
+                                     len(web_result.sources_visitees), web_result.iterations)
                 except Exception as e:
-                    logger.debug("Web research: %s", e)
+                    logger.debug("Web research v2: %s", e)
 
                 match.enriched_data = data
                 logger.info(

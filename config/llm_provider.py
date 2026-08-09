@@ -110,6 +110,7 @@ class BaseLLMProvider(ABC):
         model: Optional[str] = None,
         max_tokens: Optional[int] = None,
         temperature: Optional[float] = None,
+        reasoning_effort: Optional[str] = None,
     ) -> LLMResponse:
         """Appel texte → texte."""
 
@@ -175,7 +176,7 @@ class AnthropicProvider(BaseLLMProvider):
         self.vision_model = provider_cfg.get("model_vision", "claude-sonnet-4-20250514")
 
     async def generate_text(
-        self, system_prompt, user_message, *, model=None, max_tokens=None, temperature=None
+        self, system_prompt, user_message, *, model=None, max_tokens=None, temperature=None, reasoning_effort=None
     ):
         return await self._call(
             system_prompt=system_prompt,
@@ -340,7 +341,8 @@ class OpenAICompatProvider(BaseLLMProvider):
     # ------------------------------------------------------------------
 
     async def generate_text(
-        self, system_prompt, user_message, *, model=None, max_tokens=None, temperature=None
+        self, system_prompt, user_message, *, model=None, max_tokens=None, temperature=None,
+        reasoning_effort=None,
     ) -> LLMResponse:
         messages = [
             {"role": "system", "content": system_prompt},
@@ -351,6 +353,7 @@ class OpenAICompatProvider(BaseLLMProvider):
             model=model or self.default_model,
             max_tokens=max_tokens or self.max_tokens,
             temperature=temperature if temperature is not None else self.temperature,
+            reasoning_effort=reasoning_effort,
         )
 
     async def generate_vision(
@@ -458,8 +461,33 @@ class OpenAICompatProvider(BaseLLMProvider):
     # Appel avec retry
     # ------------------------------------------------------------------
 
-    async def _call(self, messages, model, max_tokens, temperature) -> LLMResponse:
+    async def _call(self, messages, model, max_tokens, temperature, reasoning_effort=None) -> LLMResponse:
         import openai
+
+        # DeepSeek V4 Pro : activer le thinking mode avec reasoning_effort configurable
+        use_thinking = "v4-pro" in model
+        extra_body = {}
+        if use_thinking:
+            # Récupérer la config thinking du provider
+            provider_cfg = self.config.get("llm", "providers", self._provider_name, default={})
+            thinking_cfg = provider_cfg.get("thinking", "enabled")
+            # Priorité: paramètre d'appel > config > défaut "max"
+            effort = reasoning_effort or provider_cfg.get("reasoning_effort", "max")
+            if thinking_cfg == "enabled":
+                extra_body["thinking"] = {"type": "enabled"}
+        
+        # DeepSeek ignore temperature en thinking mode, on le retire pour éviter confusion
+        api_temperature = temperature if not use_thinking else None
+        api_kwargs = {
+            "model": model,
+            "messages": messages,
+            "max_tokens": max_tokens,
+        }
+        if api_temperature is not None:
+            api_kwargs["temperature"] = api_temperature
+        if use_thinking:
+            api_kwargs["reasoning_effort"] = effort
+            api_kwargs["extra_body"] = extra_body
 
         last_error = None
         for attempt in range(self.max_retries):
@@ -474,18 +502,23 @@ class OpenAICompatProvider(BaseLLMProvider):
                 start = time.monotonic()
 
                 completion = await asyncio.wait_for(
-                    self._client.chat.completions.create(
-                        model=model,
-                        messages=messages,
-                        max_tokens=max_tokens,
-                        temperature=temperature,
-                    ),
+                    self._client.chat.completions.create(**api_kwargs),
                     timeout=self.timeout,
                 )
 
                 elapsed = time.monotonic() - start
                 choice = completion.choices[0]
                 content = choice.message.content or ""
+                
+                # DeepSeek V4 Pro : le contenu peut être dans reasoning_content quand le
+                # thinking mode est activé.
+                reasoning = getattr(choice.message, 'reasoning_content', None) or ""
+                if not content and reasoning:
+                    # Le modèle a raisonné mais n'a pas produit de contenu final
+                    content = reasoning
+                    logger.debug("%s: contenu vide, fallback sur reasoning_content (%d chars)",
+                                 self._provider_name, len(reasoning))
+                # Note: on ne préfixe PAS le reasoning au contenu pour ne pas casser le JSON
 
                 usage_info = completion.usage
                 input_tok = usage_info.prompt_tokens if usage_info else 0

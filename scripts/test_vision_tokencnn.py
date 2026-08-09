@@ -42,7 +42,7 @@ async def test_extraction():
     
     # Chercher une image de test si disponible, sinon en demander une
     # Mise à jour pour accepter .jpg
-    image_path = "/Volumes/Extension Native Data System/Bet Expert/sports-betting-agent/tests/fixtures/sample_bet.jpeg"
+    image_path = "/Volumes/Extension Native Data System/Bet Expert/le-parieur-de-luxe-agent/tests/fixtures/sample_bet.jpeg"
     
     if not os.path.exists(image_path):
         print(f"Erreur: Fichier de test '{image_path}' introuvable.")

@@ -1,7 +1,7 @@
 [project]
-name = "sports-betting-agent"
+name = "le-parieur-de-luxe-agent"
 version = "0.1.0"
-description = "Agent IA multi-agents d'analyse de paris sportifs (football)"
+description = "Le Parieur de Luxe - Agent IA multi-agents d'analyse de paris sportifs (football)"
 readme = "README.md"
 requires-python = ">=3.11,<3.13"
 license = { text = "MIT" }
@@ -38,7 +38,7 @@ dev = [
 ]
 
 all = [
-    "sports-betting-agent[dev]",
+    "le-parieur-de-luxe-agent[dev]",
 ]
 
 [tool.ruff]
