@@ -3,7 +3,7 @@ import { BetGrid } from './components/BetGrid';
 import { Sidebar } from './components/Sidebar';
 import { AnalysisPanel } from './components/AnalysisPanel';
 import { CouponList } from './components/CouponList';
-import { ExtractionItem, MatchGroup, AnalyseResponse } from './types';
+import { ExtractionItem, MatchGroup, AnalyseResponse, DiscoveredMatch, SAFAnalyzeResponse } from './types';
 import { groupItems } from './transformer';
 import './App.css';
 
@@ -50,6 +50,18 @@ export default function App() {
   // --- Filtering ---
   const [filtering, setFiltering] = useState(false);
   const [matchFilter, setMatchFilter] = useState('');
+
+  // --- SAF State ---
+  const [safMode, setSafMode] = useState(false);
+  const [safDatePreset, setSafDatePreset] = useState('today');
+  const [safRiskProfile, setSafRiskProfile] = useState('equilibre');
+  const [safTimezone, setSafTimezone] = useState('Europe/Paris');
+  const [safDiscovering, setSafDiscovering] = useState(false);
+  const [safAnalyzing, setSafAnalyzing] = useState(false);
+  const [safMatchs, setSafMatchs] = useState<DiscoveredMatch[]>([]);
+  const [safTimezoneUsed, setSafTimezoneUsed] = useState('Europe/Paris');
+  const [safResult, setSafResult] = useState<SAFAnalyzeResponse | null>(null);
+  const [safError, setSafError] = useState<string | null>(null);
 
   // ================================================================
   // Polling de progression pendant l'extraction
@@ -300,6 +312,53 @@ export default function App() {
   const nbAnalyses = (analyseResult?.analyses_1x2.length || 0) + (analyseResult?.analyses_multi.length || 0);
   const nbCoupons = analyseResult?.coupons.length || 0;
 
+  // ================================================================
+  // SAF — Discovery & Analyse
+  // ================================================================
+  const handleSAFDiscover = async () => {
+    setSafDiscovering(true); setSafError(null); setSafMatchs([]); setSafResult(null);
+    try {
+      const resp = await fetch(`${API_URL}/api/discover`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ date_preset: safDatePreset, max_matches: 100, timezone: safTimezone }),
+      });
+      if (!resp.ok) throw new Error((await resp.json()).detail || 'Erreur découverte');
+      const data = await resp.json();
+      setSafMatchs(data.matches || []);
+      setSafTimezoneUsed(data.timezone || safTimezone);
+    } catch (e: any) {
+      setSafError(e.message);
+    } finally {
+      setSafDiscovering(false);
+    }
+  };
+
+  const handleSAFAnalyze = async () => {
+    if (safMatchs.length === 0) return;
+    setSafAnalyzing(true); setSafError(null);
+    try {
+      const resp = await fetch(`${API_URL}/api/analyze-saf`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          matches: safMatchs,
+          target_odds_enabled: targetOddsEnabled,
+          target_odds_value: targetOddsValue,
+          risk_profile: safRiskProfile,
+        }),
+      });
+      if (!resp.ok) throw new Error((await resp.json()).detail || 'Erreur analyse SAF');
+      const data: SAFAnalyzeResponse = await resp.json();
+      setSafResult(data);
+      setActiveTab('results');
+    } catch (e: any) {
+      setSafError(e.message);
+    } finally {
+      setSafAnalyzing(false);
+    }
+  };
+
   return (
     <div className="app-layout">
       <Sidebar
@@ -357,6 +416,91 @@ export default function App() {
         )}
 
         {error && <div className="error-banner" onClick={() => setError(null)}>{error} (cliquer pour fermer)</div>}
+
+        {/* SAF — Mode découverte automatique */}
+        <div className="saf-toggle-bar">
+          <button 
+            className={`btn-mode ${safMode ? 'active' : ''}`}
+            onClick={() => { setSafMode(!safMode); if (!safMode) setActiveTab('confirm'); }}
+          >
+            {safMode ? '📸 Mode Capture (BetPawa)' : '🔍 Mode Découverte SAF'}
+          </button>
+          {safMode && <span className="saf-badge">Nouveau — Analyse automatique</span>}
+        </div>
+
+        {safMode && (
+          <div className="saf-panel">
+            <div className="saf-controls">
+              <div className="saf-control-group">
+                <label>📅 Période</label>
+                <select value={safDatePreset} onChange={e => setSafDatePreset(e.target.value)}>
+                  <option value="today">Aujourd'hui</option>
+                  <option value="tomorrow">Demain</option>
+                  <option value="week">Cette semaine</option>
+                  <option value="weekend">Ce week-end</option>
+                </select>
+              </div>
+              <div className="saf-control-group">
+                <label>🕐 Fuseau horaire</label>
+                <select value={safTimezone} onChange={e => setSafTimezone(e.target.value)}>
+                  <option value="Europe/Paris">🇫🇷 Paris (UTC+2)</option>
+                  <option value="Africa/Douala">🇨🇲 Douala (UTC+1)</option>
+                  <option value="Africa/Lagos">🇳🇬 Lagos (UTC+1)</option>
+                  <option value="Africa/Abidjan">🇨🇮 Abidjan (UTC+0)</option>
+                  <option value="Africa/Nairobi">🇰🇪 Nairobi (UTC+3)</option>
+                  <option value="Europe/London">🇬🇧 Londres (UTC+1)</option>
+                </select>
+              </div>
+              <div className="saf-control-group">
+                <label>🎯 Profil de risque</label>
+                <select value={safRiskProfile} onChange={e => setSafRiskProfile(e.target.value)}>
+                  <option value="prudent">🛡️ Prudent (CSI &gt; 79)</option>
+                  <option value="equilibre">⚖️ Équilibré (CSI &gt; 60)</option>
+                  <option value="audacieux">🚀 Audacieux (CSI &gt; 60)</option>
+                </select>
+              </div>
+              <button 
+                className="btn-saf-discover" 
+                onClick={handleSAFDiscover}
+                disabled={safDiscovering}
+              >
+                {safDiscovering ? '🔍 Recherche en cours...' : '🔍 Découvrir les matchs'}
+              </button>
+            </div>
+
+            {safError && <div className="error-banner" onClick={() => setSafError(null)}>{safError} (cliquer pour fermer)</div>}
+
+            {safMatchs.length > 0 && (
+              <>
+                <div className="saf-matches-header">
+                  <span><strong>{safMatchs.length}</strong> matchs découverts · 🕐 {safTimezoneUsed}</span>
+                  <button 
+                    className="btn-analyse saf-analyse-btn" 
+                    onClick={handleSAFAnalyze} 
+                    disabled={safAnalyzing}
+                  >
+                    {safAnalyzing ? '⏳ Analyse SAF en cours...' : `🚀 Lancer l'analyse SAF (${safMatchs.length} matchs)`}
+                  </button>
+                </div>
+                <div className="saf-matches-grid">
+                  {safMatchs.map((m, i) => (
+                    <div key={i} className="saf-match-card">
+                      <div className="saf-match-teams">
+                        <span className="saf-team home">{m.equipe_domicile}</span>
+                        <span className="saf-vs">vs</span>
+                        <span className="saf-team away">{m.equipe_exterieur}</span>
+                      </div>
+                      <div className="saf-match-meta">
+                        <span>🏆 {m.competition || '?'}</span>
+                        <span>🕐 {m.coup_envoi || m.date}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+        )}
 
         {/* Tab: Confirmation */}
         {activeTab === 'confirm' && (
@@ -489,13 +633,76 @@ export default function App() {
         )}
 
         {/* Tab: Results */}
-        {activeTab === 'results' && analyseResult && (
+        {activeTab === 'results' && (analyseResult || safResult) && (
           <div className="tab-content">
-            <AnalysisPanel analyses1x2={analyseResult.analyses_1x2} analysesMulti={analyseResult.analyses_multi} />
-            <CouponList coupons={analyseResult.coupons} builderSource={analyseResult.builder_source} />
+            {/* === SAF Scores (SAF mode uniquement) === */}
+            {safResult?.saf_scores && safResult.saf_scores.length > 0 && (
+              <div className="saf-scores-panel">
+                <h3>🧬 Scores SAF — Sportsbet Analytics Framework</h3>
+                <p className="saf-scores-subtitle">
+                  CSI (Clarity Selection Index) /85 · SAF Score® /100 · SCI (Confidence) · VSI (Variance) · Contexte
+                </p>
+                <div className="saf-scores-grid">
+                  {safResult.saf_scores.map((s, i) => {
+                    const safVal = s.saf_score || 0;
+                    const csiVal = s.csi || 0;
+                    const tier = safVal >= 80 ? 'premium' : safVal >= 65 ? 'good' : 'watch';
+                    const decisionLabel = s.saf_decision === 'selection_forte' ? '⭐ FORTE' :
+                      s.saf_decision === 'selection' ? '✅ SELECT' :
+                      s.saf_decision === 'surveillance' ? '👁 WATCH' : '❌ SKIP';
+                    return (
+                    <div key={i} className={`saf-score-card ${tier}`}>
+                      <div className="saf-score-match">{s.match}</div>
+                      <div className="saf-score-values">
+                        <div className="saf-score-main">
+                          <span className="saf-score-big">{safVal.toFixed(0)}</span>
+                          <span className="saf-score-label">SAF Score®</span>
+                        </div>
+                        <div className="saf-score-details">
+                          <div className="saf-detail-row">
+                            <span className="saf-detail-label">CSI</span>
+                            <span className="saf-detail-val">{csiVal.toFixed(0)}/85</span>
+                          </div>
+                          <div className="saf-detail-row">
+                            <span className="saf-detail-label">SCI</span>
+                            <span className="saf-detail-val">{s.sci?.toFixed(0) || '-'}%</span>
+                          </div>
+                          <div className="saf-detail-row">
+                            <span className="saf-detail-label">Contexte</span>
+                            <span className="saf-detail-val">{s.context_score?.toFixed(0) || '-'}</span>
+                          </div>
+                          <div className="saf-detail-row">
+                            <span className="saf-detail-label">VSI</span>
+                            <span className="saf-detail-val">{s.vsi?.toFixed(0) || '-'}</span>
+                          </div>
+                          <div className="saf-detail-row">
+                            <span className="saf-detail-label">Données</span>
+                            <span className="saf-detail-val">{s.data_quality?.toFixed(0) || '-'}/100</span>
+                          </div>
+                        </div>
+                      </div>
+                      <div className={`saf-decision-badge ${tier}`}>{decisionLabel}</div>
+                    </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* === Analyses (visibles pour les deux modes) === */}
+            <AnalysisPanel
+              analyses1x2={safResult?.analyses_1x2 || analyseResult?.analyses_1x2 || []}
+              analysesMulti={safResult?.analyses_multi || analyseResult?.analyses_multi || []}
+            />
+
+            {/* === Coupons (visibles pour les deux modes) === */}
+            <CouponList
+              coupons={safResult?.coupons || analyseResult?.coupons || []}
+              builderSource={safResult?.builder_source || analyseResult?.builder_source || ''}
+            />
           </div>
         )}
-        {activeTab === 'results' && !analyseResult && (
+        {activeTab === 'results' && !analyseResult && !safResult && (
           <div className="tab-content"><div className="empty-state"><p>Aucun resultat. Lancez l'analyse depuis l'onglet Confirmation.</p></div></div>
         )}
       </div>

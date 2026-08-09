@@ -88,3 +88,43 @@ export interface AnalyseResponse {
   coupons: CouponResponse[];
   builder_source: string;
 }
+
+// SAF — Sportsbet Analytics Framework
+export interface DiscoveredMatch {
+  equipe_domicile: string;
+  equipe_exterieur: string;
+  competition: string;
+  date: string;
+  coup_envoi: string;
+  source: string;
+}
+
+export interface DiscoverResponse {
+  date_from: string;
+  date_to: string;
+  total_decouverts: number;
+  matches: DiscoveredMatch[];
+  sources_utilisees: string[];
+  timezone: string;
+}
+
+export interface SAFAnalyzeResponse extends AnalyseResponse {
+  saf_scores: SAFScoreItem[];
+  stats: Record<string, unknown>;
+  errors: string[];
+}
+
+export interface SAFScoreItem {
+  match: string;
+  context_score: number;
+  vsi: number;
+  red_flags: number;
+  competition_type: string;
+  saf_score?: number;
+  saf_decision?: string;
+  sci?: number;
+  sci_level?: string;
+  data_quality?: number;
+  data_quality_level?: string;
+  csi?: number;
+}
