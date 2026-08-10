@@ -537,37 +537,36 @@ class SAFScoreCalculator:
             credible_count = sum(1 for s in scenarios_tested if s in justifs)
         credible_scenarios = max(2.0, 10.0 - credible_count * 2.0)
 
-        # 4. coc_score (/10) — Coût d'Opportunité du Capital
-        # Mesure : ce pari est-il le MEILLEUR usage du capital limité ?
-        # Compare la value attendue de ce match vs le pool d'opportunités.
-        # Un COC élevé = le capital est bien alloué (bon ratio value/risque).
-        best_value = -0.5
-        best_proba = 0.0
-        best_mri = 50.0
-        best_vol = 50.0
-        if analyst_multi:
-            for a in analyst_multi:
-                proba = max(a.get("probabilite", 0.5), 0.05)
-                cote = 1.0 / proba
-                val = proba * cote - 1.0
-                if val > best_value:
-                    best_value = val
-                    best_proba = proba
-                    famille = (a.get("famille") or "").lower()
-                    best_mri = self._get_mri_for_csi(famille)
-                    # Meilleure estimation de volatilité
-                    best_vol = 40.0
-                    for k, v in {"double_chance":8,"over_15":19,"over_25":28,"1x2":35,"btts":31}.items():
-                        if k in famille:
-                            best_vol = float(v)
-                            break
-        # COC = efficacité du capital = (value × MRI) / volatilité
-        # Capital bien investi = bon retour pour le risque pris
-        if best_value > -0.3 and best_vol > 0:
-            capital_efficiency = (best_value + 0.3) * best_mri / best_vol
-            coc_score = min(10.0, max(1.0, capital_efficiency * 5))
-        else:
-            coc_score = 2.0  # Mauvais usage du capital
+        # 4. coc_score (/10) — Coût d'Opportunité du Capital (LIÉ AU CONTEXTE)
+        # Le COC mesure si le CONTEXTE du match justifie d'y allouer du capital.
+        # Contexte favorable (championnat, enjeu clair, pas de rotation) → COC élevé.
+        # Contexte défavorable (amical, coupe, rotation, fatigue) → COC bas.
+        ctx = candidate.context_score
+        coc_score = 5.0  # Base neutre
+        if ctx:
+            comp_type = ctx.competition_type.value if hasattr(ctx, 'competition_type') and ctx.competition_type else ""
+            # Bonus/Malus selon le type de compétition
+            if comp_type == "championnat":
+                coc_score += 2.5  # Championnat = contexte stable, capital bien placé
+            elif comp_type in ("coupe_nationale", "qualification"):
+                coc_score += 0.0  # Coupe = surprises possibles, neutre
+            elif comp_type == "finale":
+                coc_score -= 1.0  # Finale = pression extrême
+            elif comp_type == "amical":
+                coc_score -= 3.0  # Amical = capital presque gaspillé
+            # Bonus/Malus selon la rotation probable
+            rotation = getattr(ctx, 'rotation_score', 0) or 0
+            coc_score -= rotation * 0.3  # Rotation élevée → COC réduit
+            # Bonus selon l'enjeu (stakes)
+            stakes = getattr(ctx, 'stakes_score', 0) or 0
+            coc_score += stakes * 0.2  # Enjeu élevé → COC augmenté
+            # Bonus selon la motivation
+            motivation = getattr(ctx, 'motivation_score', 0) or 0
+            coc_score += motivation * 0.2
+            # Malus selon la fatigue/calendrier
+            calendar = getattr(ctx, 'calendar_score', 0) or 0
+            coc_score += (calendar - 2) * 0.3  # Calendrier chargé → COC réduit
+        coc_score = min(10.0, max(1.0, coc_score))
 
         # 5. statistical_dominance (/10) — domination statistique GLOBALE
         # xG, xGA, possession, tirs cadrés, PPDA — pas seulement l'écart xG

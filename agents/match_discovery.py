@@ -114,6 +114,53 @@ class MatchDiscoveryAgent:
             if len(parts) == 2:
                 return parts[0].strip(), parts[1].strip()
         return today.isoformat(), today.isoformat()
+
+    def _filter_past_matches(self, matches: list[DiscoveredMatch]) -> list[DiscoveredMatch]:
+        """Filtre les matchs dont le coup d'envoi est déjà passé.
+
+        Utilise le fuseau horaire configuré (self.timezone) pour déterminer
+        l'heure actuelle et comparer avec l'heure de coup d'envoi.
+        """
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        try:
+            tz = ZoneInfo(self.timezone)
+        except Exception:
+            tz = ZoneInfo("UTC")
+
+        now = datetime.now(tz)
+        active = []
+
+        for m in matches:
+            if not m.kickoff_time or not m.match_date:
+                # Pas d'heure → on garde (impossible de filtrer)
+                active.append(m)
+                continue
+
+            try:
+                # Construire le datetime du coup d'envoi dans le fuseau configuré
+                ko_str = f"{m.match_date}T{m.kickoff_time}:00"
+                ko_dt = datetime.fromisoformat(ko_str)
+                # Si le kickoff n'a pas de timezone, on le localise
+                if ko_dt.tzinfo is None:
+                    ko_dt = ko_dt.replace(tzinfo=tz)
+
+                # Garder si le match n'est pas encore commencé (marge de 5 min)
+                if ko_dt > now - timedelta(minutes=5):
+                    active.append(m)
+                else:
+                    logger.debug("Match passé filtré: %s vs %s (%s %s)",
+                               m.home_team, m.away_team, m.match_date, m.kickoff_time)
+            except (ValueError, TypeError) as e:
+                logger.debug("Erreur parsing date match: %s", e)
+                active.append(m)  # En cas d'erreur, on garde
+
+        filtered = len(matches) - len(active)
+        if filtered:
+            logger.info("MatchDiscovery: %d matchs déjà passés filtrés (timezone=%s, now=%s)",
+                       filtered, self.timezone, now.strftime("%H:%M"))
+        return active
     
     async def discover(
         self,
@@ -213,7 +260,12 @@ class MatchDiscoveryAgent:
         if competitions:
             comp_lower = [c.lower() for c in competitions]
             unique = [m for m in unique if any(c in m.competition.lower() for c in comp_lower)]
-        
+
+        # Filtrer les matchs déjà passés (selon le fuseau horaire configuré)
+        unique = self._filter_past_matches(unique)
+        logger.info("MatchDiscovery: %d matchs après filtre matchs passés (timezone=%s)",
+                    len(unique), self.timezone)
+
         result.matches = unique[:max_matches]
         result.total_found = len(result.matches)
         
