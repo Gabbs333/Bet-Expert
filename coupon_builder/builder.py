@@ -720,8 +720,12 @@ class CouponBuilderLLM:
                 logger.warning("  %s: confiance %s non autorisée", profil, sel.niveau_confiance_analyse)
                 return False
             if sel.value < constraints["value_min"]:
-                logger.warning("  %s: value %.4f < min %.2f", profil, sel.value, constraints["value_min"])
-                return False
+                # Skip value check if cote is estimated (0.92/proba → value ≈ -0.08)
+                # Real web odds will have different values
+                cote_from_web = abs(sel.cote - 0.92 / max(sel.probabilite_estimee, 0.05)) > 0.05
+                if cote_from_web:
+                    logger.warning("  %s: value %.4f < min %.2f", profil, sel.value, constraints["value_min"])
+                    return False
 
         # 4. Vérification compétitions distinctes (max 1 par compétition)
         competitions = set()
