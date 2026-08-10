@@ -538,22 +538,56 @@ class SAFScoreCalculator:
         credible_scenarios = max(2.0, 10.0 - credible_count * 2.0)
 
         # 4. coc_score (/10) — Coût d'Opportunité du Capital
-        # Favorise les cotes raisonnables (1.20-2.50), ni trop basses ni trop hautes
-        best_cote = 1.0
+        # Mesure : ce pari est-il le MEILLEUR usage du capital limité ?
+        # Compare la value attendue de ce match vs le pool d'opportunités.
+        # Un COC élevé = le capital est bien alloué (bon ratio value/risque).
+        best_value = -0.5
+        best_proba = 0.0
+        best_mri = 50.0
+        best_vol = 50.0
         if analyst_multi:
             for a in analyst_multi:
                 proba = max(a.get("probabilite", 0.5), 0.05)
-                cote_est = 1.0 / proba
-                if 1.15 < cote_est < 3.5:
-                    best_cote = max(best_cote, cote_est)
-        coc_score = min(10.0, max(1.0, (best_cote - 1.0) * 4.0))
+                cote = 1.0 / proba
+                val = proba * cote - 1.0
+                if val > best_value:
+                    best_value = val
+                    best_proba = proba
+                    famille = (a.get("famille") or "").lower()
+                    best_mri = self._get_mri_for_csi(famille)
+                    # Meilleure estimation de volatilité
+                    best_vol = 40.0
+                    for k, v in {"double_chance":8,"over_15":19,"over_25":28,"1x2":35,"btts":31}.items():
+                        if k in famille:
+                            best_vol = float(v)
+                            break
+        # COC = efficacité du capital = (value × MRI) / volatilité
+        # Capital bien investi = bon retour pour le risque pris
+        if best_value > -0.3 and best_vol > 0:
+            capital_efficiency = (best_value + 0.3) * best_mri / best_vol
+            coc_score = min(10.0, max(1.0, capital_efficiency * 5))
+        else:
+            coc_score = 2.0  # Mauvais usage du capital
 
-        # 5. statistical_dominance (/10) — domination statistique (xG, possession)
+        # 5. statistical_dominance (/10) — domination statistique GLOBALE
+        # xG, xGA, possession, tirs cadrés, PPDA — pas seulement l'écart xG
         xg_web = web.get("xg_web") or {}
         xg_dom = float(xg_web.get("domicile", 0) or 0)
         xg_ext = float(xg_web.get("exterieur", 0) or 0)
-        xg_gap = abs(xg_dom - xg_ext) if (xg_dom or xg_ext) else gap * 0.4
-        statistical_dominance = min(10.0, 4.0 + xg_gap * 5.0)
+        xg_gap = abs(xg_dom - xg_ext) if (xg_dom or xg_ext) else gap * 0.5
+        # Bonus pour données riches (possession, tirs, etc. via web)
+        has_rich_stats = bool(
+            web.get("goals_home_avg") or web.get("over_15_pct") or
+            web.get("possession") or web.get("shots")
+        )
+        domination_base = 4.0 + xg_gap * 4.0  # xG gap
+        domination_rich = 2.0 if has_rich_stats else 0.0  # Bonus données riches
+        # Bonus si l'analyste confirme une domination claire
+        if analyst_1x2:
+            conf = (analyst_1x2 or {}).get("confiance", "")
+            if conf == "eleve":
+                domination_rich += 1.5
+        statistical_dominance = min(10.0, domination_base + domination_rich)
 
         # 6. market_reliability (/10) — fiabilité du marché via MRI
         mri_vals = []
@@ -569,39 +603,77 @@ class SAFScoreCalculator:
         rf_count = len(candidate.red_flags.flags) if candidate.red_flags else 0
         residual_red_flags = max(0.0, 10.0 - rf_count * 2.0)
 
-        # 8. asymmetric_motivation (/5) — motivation asymétrique
+        # 8. asymmetric_motivation (/5) — motivation asymétrique + facteurs psycho
+        # L'asymétrie : une équipe a BEAUCOUP plus à jouer que l'autre
+        # Facteurs psycho : derby, revanche, pression, peur relégation, public hostile
+        mot_score = 1.5  # Base neutre
         mot_raw = qs.get("motivation", 5) if isinstance(qs, dict) else 5
         if isinstance(mot_raw, dict):
             mot_raw = mot_raw.get("score", 5)
-        asymmetric_motivation = min(5.0, float(mot_raw) * 0.5)
+        mot_score += float(mot_raw) * 0.2  # Jusqu'à +1.0 depuis QS
+
+        # Bonus facteurs psychologiques depuis le contexte web
+        contexte_web = (web.get("contexte_notes") or web.get("enjeu") or "").lower()
+        psycho_keywords = [
+            "derby", "rivalité", "revanche", "vengeance",
+            "pression", "maintien", "relégation", "descente",
+            "titre", "champion", "qualification", "élimination",
+            "public", "foule", "supporters", "hostile",
+            "dernier match", "adieu", "retraite",
+        ]
+        psycho_hits = sum(1 for kw in psycho_keywords if kw in contexte_web)
+        mot_score += psycho_hits * 0.3  # Jusqu'à +3.0 si beaucoup de facteurs psycho
+
+        # Bonus si le web research mentionne un enjeu fort
+        if any(kw in contexte_web for kw in ["titre", "maintien", "relégation"]):
+            mot_score += 0.5
+        if any(kw in contexte_web for kw in ["derby", "rivalité"]):
+            mot_score += 1.0  # Les derbys sont imprévisibles mais la motivation est maximale
+
+        asymmetric_motivation = min(5.0, max(0.5, mot_score))
 
         # 9. historical_variance (/5, inversé) — variance historique via VSI
         vsi = candidate.vsi.total if candidate.vsi else 50
         historical_variance = max(0.0, 5.0 - vsi / 20.0)
 
         # 10. real_value (/5) — value réelle détectée
-        best_value = -0.5
+        # Value = (proba estimée × cote implicite) - 1
+        # Une value positive signifie que le marché sous-estime la probabilité réelle
+        best_val = -0.5
         if analyst_multi:
             for a in analyst_multi:
                 proba = max(a.get("probabilite", 0.5), 0.05)
                 cote = 1.0 / proba
                 val = proba * cote - 1.0
-                best_value = max(best_value, val)
-        real_value = min(5.0, max(0.0, best_value * 5.0 + 2.5))
+                best_val = max(best_val, val)
+        # value 0 → 2.5, value 0.5 → 5.0
+        real_value = min(5.0, max(0.0, best_val * 5.0 + 2.5))
 
-        # 11. tactical_coherence (/5) — cohérence tactique analyste/marchés
-        tactical_coherence = 2.5
-        if analyst_1x2 and analyst_multi:
-            if dom > 0.45:  # Favori domicile
-                coherent = sum(
-                    1 for a in analyst_multi[:5]
-                    if (a.get("selection") or "") in (
-                        "victoire_domicile", "1x", "domicile_-0.5",
-                        "plus_1.5", "plus_2.5"
-                    )
-                )
-                tactical_coherence += coherent * 0.5
-        tactical_coherence = min(5.0, tactical_coherence)
+        # 11. tactical_coherence (/5) — cohérence du MATCHUP TACTIQUE
+        # Le style de l'équipe A exploite-t-il les faiblesses de l'équipe B ?
+        # Analyse : pressing haut vs relance faible, attaque rapide vs défense lente, etc.
+        tac_score = 2.5  # Base neutre
+        analyse_dom = (web.get("analyse_domicile_web") or "").lower()
+        analyse_ext = (web.get("analyse_exterieur_web") or "").lower()
+        dynamique = (web.get("dynamique_match") or "").lower()
+
+        # Bonus si les analyses web fournissent des détails tactiques
+        tactical_terms = [
+            "pressing", "contre-attaque", "contre", "possession",
+            "ailes", "couloirs", "axe", "défense", "attaque",
+            "rapide", "lente", "physique", "technique",
+            "coup de pied arrêté", "corner", "centre",
+            "bloc bas", "bloc haut", "transition",
+        ]
+        tac_details = sum(1 for t in tactical_terms if t in analyse_dom or t in analyse_ext or t in dynamique)
+        tac_score += tac_details * 0.4  # Jusqu'à +2.0
+
+        # Bonus si l'analyste 1X2 mentionne des éléments tactiques dans sa justification
+        justif_1x2 = ((analyst_1x2 or {}).get("justification") or "").lower()
+        if any(t in justif_1x2 for t in ["style", "tactique", "pressing", "contre", "possession"]):
+            tac_score += 0.5
+
+        tactical_coherence = min(5.0, tac_score)
 
         # === Total /85 ===
         total = (
