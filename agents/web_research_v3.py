@@ -430,13 +430,14 @@ Réponds en JSON avec: analyse_domicile, analyse_exterieur, h2h, contexte, confi
 ## RÉSULTATS DE RECHERCHE WEB
 {snippets_text}
 
-## TÂCHE (2 en 1)
-1. EXTRAIS les données structurées
-2. ANALYSE le match
+## TÂCHE
+Extrais les données structurées ET analyse le match.
 
-Réponds en JSON avec CES DEUX SECTIONS:
+Réponds en JSON:
 {{
   "odds_1x2": {{"1": 1.85, "X": 3.40, "2": 4.20}},
+  "odds_over_under": [{{"line": 1.5, "over": 1.30, "under": 3.20}}, {{"line": 2.5, "over": 1.75, "under": 1.95}}],
+  "odds_btts": {{"yes": 1.80, "no": 1.90}},
   "form_home": "V-V-N-D-V",
   "form_away": "D-V-N-V-D",
   "xg_home": 1.55,
@@ -454,11 +455,13 @@ Réponds en JSON avec CES DEUX SECTIONS:
 }}
 
 ## RÈGLES
-- Extrais UNIQUEMENT les données trouvées dans les snippets. Pas d'invention.
+- Extrais UNIQUEMENT les données trouvées. Pas d'invention.
+- odds_over_under: liste des lignes avec over/under. Cherche 0.5, 1.5, 2.5, 3.5.
+- odds_btts: yes/no pour Both Teams To Score.
 - Forme: V=Victoire, N=Nul, D=Défaite.
 - Blessures: chaque joueur avec la raison.
 - Si absent: 0, "", [].
-- Sois RAPIDE et CONCIS. C'est un seul appel, fais tout d'un coup."""
+- Sois RAPIDE et CONCIS."""
 
         try:
             response = await self._provider.generate_text(

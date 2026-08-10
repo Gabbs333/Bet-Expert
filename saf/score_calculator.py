@@ -351,7 +351,8 @@ class SAFScoreCalculator:
         """Marchés prudents disponibles (/100) — SAF v2.0 §17."""
         if not analyst_multi:
             return 30.0
-        high_mri = ["double_chance", "under", "over_05", "over_15", "draw_no_bet"]
+        high_mri = ["double_chance", "under", "over_05", "over_15", "draw_no_bet",
+                    "equipe_marque", "double_chance_et_buts", "gagne_sans_encaisser"]
         count = sum(1 for a in analyst_multi
                    if any(m in a.get("famille", "").lower() for m in high_mri))
         return min(95.0, 40.0 + count * 8)
@@ -481,6 +482,180 @@ class SAFScoreCalculator:
             level=level,
         )
     
+    # ------------------------------------------------------------------
+    # CSI — ClaritySelectionIndex (11 facteurs, /85)
+    # ------------------------------------------------------------------
+
+    def compute_clarity_index(
+        self,
+        match_data: dict,
+        candidate: Any,
+        analyst_1x2: dict | None = None,
+        analyst_multi: list[dict] | None = None,
+    ) -> ClaritySelectionIndex:
+        """Calcule le CSI (ClaritySelectionIndex) — 11 facteurs distincts, /85.
+
+        CES 11 FACTEURS SONT INDÉPENDANTS du SAF Score (§29).
+        Ils mesurent la CLARTÉ du match pour la sélection, pas sa robustesse.
+        """
+        dom = (analyst_1x2 or {}).get("victoire_domicile") or (
+            (analyst_1x2 or {}).get("probabilites", {}).get("victoire_domicile", 0.33)
+        )
+        ext = (analyst_1x2 or {}).get("victoire_exterieur") or (
+            (analyst_1x2 or {}).get("probabilites", {}).get("victoire_exterieur", 0.33)
+        )
+        gap = abs(dom - ext)
+        web = match_data.get("recherche_web") or {}
+        web_odds = match_data.get("cotes_web") or web.get("odds_web") or {}
+        qs = getattr(candidate, '_qs_detail', {}) or {}
+
+        # 1. level_gap (/15) — écart de niveau entre les deux équipes
+        level_gap = min(15.0, gap * 20.0)  # gap 0.75 → 15
+
+        # 2. model_consensus (/10) — convergence entre analyste 1X2 et marché web
+        consensus = 5.0
+        if web_odds and len(web_odds) >= 3:
+            try:
+                w1 = float(web_odds.get("1", 3.0))
+                w2 = float(web_odds.get("2", 3.0))
+                web_dom = 1.0 / w1 if w1 > 0 else 0.33
+                web_ext = 1.0 / w2 if w2 > 0 else 0.33
+                web_gap = abs(web_dom - web_ext)
+                if (dom > ext and web_dom > web_ext) or (ext > dom and web_ext > web_dom):
+                    consensus += 3.0  # Accord sur le favori
+                if abs(web_gap - gap) < 0.15:
+                    consensus += 2.0  # Écart similaire
+            except (ValueError, TypeError):
+                pass
+        model_consensus = min(10.0, consensus)
+
+        # 3. credible_scenarios (/10) — moins de scénarios crédibles = plus de clarté
+        scenarios_tested = ["0-0", "1-0", "0-1", "1-1"]
+        credible_count = 0
+        if analyst_multi:
+            justifs = " ".join([a.get("justification", "") for a in analyst_multi[:15]])
+            credible_count = sum(1 for s in scenarios_tested if s in justifs)
+        credible_scenarios = max(2.0, 10.0 - credible_count * 2.0)
+
+        # 4. coc_score (/10) — Coût d'Opportunité du Capital
+        # Favorise les cotes raisonnables (1.20-2.50), ni trop basses ni trop hautes
+        best_cote = 1.0
+        if analyst_multi:
+            for a in analyst_multi:
+                proba = max(a.get("probabilite", 0.5), 0.05)
+                cote_est = 1.0 / proba
+                if 1.15 < cote_est < 3.5:
+                    best_cote = max(best_cote, cote_est)
+        coc_score = min(10.0, max(1.0, (best_cote - 1.0) * 4.0))
+
+        # 5. statistical_dominance (/10) — domination statistique (xG, possession)
+        xg_web = web.get("xg_web") or {}
+        xg_dom = float(xg_web.get("domicile", 0) or 0)
+        xg_ext = float(xg_web.get("exterieur", 0) or 0)
+        xg_gap = abs(xg_dom - xg_ext) if (xg_dom or xg_ext) else gap * 0.4
+        statistical_dominance = min(10.0, 4.0 + xg_gap * 5.0)
+
+        # 6. market_reliability (/10) — fiabilité du marché via MRI
+        mri_vals = []
+        if analyst_multi:
+            for a in analyst_multi[:5]:
+                famille = (a.get("famille") or "").lower()
+                mri = self._get_mri_for_csi(famille)
+                mri_vals.append(mri)
+        market_reliability = (sum(mri_vals) / max(1, len(mri_vals))) / 10.0 if mri_vals else 5.0
+        market_reliability = min(10.0, market_reliability)
+
+        # 7. residual_red_flags (/10, inversé) — Red Flags résiduels
+        rf_count = len(candidate.red_flags.flags) if candidate.red_flags else 0
+        residual_red_flags = max(0.0, 10.0 - rf_count * 2.0)
+
+        # 8. asymmetric_motivation (/5) — motivation asymétrique
+        mot_raw = qs.get("motivation", 5) if isinstance(qs, dict) else 5
+        if isinstance(mot_raw, dict):
+            mot_raw = mot_raw.get("score", 5)
+        asymmetric_motivation = min(5.0, float(mot_raw) * 0.5)
+
+        # 9. historical_variance (/5, inversé) — variance historique via VSI
+        vsi = candidate.vsi.total if candidate.vsi else 50
+        historical_variance = max(0.0, 5.0 - vsi / 20.0)
+
+        # 10. real_value (/5) — value réelle détectée
+        best_value = -0.5
+        if analyst_multi:
+            for a in analyst_multi:
+                proba = max(a.get("probabilite", 0.5), 0.05)
+                cote = 1.0 / proba
+                val = proba * cote - 1.0
+                best_value = max(best_value, val)
+        real_value = min(5.0, max(0.0, best_value * 5.0 + 2.5))
+
+        # 11. tactical_coherence (/5) — cohérence tactique analyste/marchés
+        tactical_coherence = 2.5
+        if analyst_1x2 and analyst_multi:
+            if dom > 0.45:  # Favori domicile
+                coherent = sum(
+                    1 for a in analyst_multi[:5]
+                    if (a.get("selection") or "") in (
+                        "victoire_domicile", "1x", "domicile_-0.5",
+                        "plus_1.5", "plus_2.5"
+                    )
+                )
+                tactical_coherence += coherent * 0.5
+        tactical_coherence = min(5.0, tactical_coherence)
+
+        # === Total /85 ===
+        total = (
+            level_gap + model_consensus + credible_scenarios + coc_score +
+            statistical_dominance + market_reliability + residual_red_flags +
+            asymmetric_motivation + historical_variance + real_value + tactical_coherence
+        )
+        normalized = round(total / 85.0 * 100.0, 1)
+
+        if total >= 72:
+            qual = "excellent"
+        elif total >= 60:
+            qual = "bon"
+        elif total >= 45:
+            qual = "acceptable"
+        else:
+            qual = "insuffisant"
+
+        return ClaritySelectionIndex(
+            level_gap=round(level_gap, 1),
+            model_consensus=round(model_consensus, 1),
+            credible_scenarios=round(credible_scenarios, 1),
+            coc_score=round(coc_score, 1),
+            statistical_dominance=round(statistical_dominance, 1),
+            market_reliability=round(market_reliability, 1),
+            residual_red_flags=round(residual_red_flags, 1),
+            asymmetric_motivation=round(asymmetric_motivation, 1),
+            historical_variance=round(historical_variance, 1),
+            real_value=round(real_value, 1),
+            tactical_coherence=round(tactical_coherence, 1),
+            total=round(total, 1),
+            normalized=normalized,
+            qualification=qual,
+        )
+
+    def _get_mri_for_csi(self, famille: str) -> float:
+        """Retourne le MRI (/100) pour une famille de marché."""
+        mri_map = {
+            "double_chance": 97, "under_45": 95, "over_05": 93,
+            "over_15": 91, "handicap_asiatique": 91, "equipe_marque": 88,
+            "1x2": 85, "total_buts": 82, "over_25": 82,
+            "btts": 77, "over_35": 63, "handicap_3_choix": 55,
+            "victoire_btts": 58, "score_exact": 21, "cartons": 45,
+            "double_chance_et_buts": 88, "resultat_et_buts": 78,
+            "resultat_et_btts": 72, "handicap_1up_2up": 68,
+            "gagne_sans_encaisser": 74, "mi_temps_resultat": 65,
+            "equipe_marque_buts": 85,
+        }
+        f = famille.lower().replace(" ", "_").replace("-", "_")
+        for k, v in mri_map.items():
+            if k in f:
+                return float(v)
+        return 50.0
+
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------

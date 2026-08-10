@@ -242,6 +242,61 @@ class AnalysteMultiMarchesAgent(BaseAgent):
                 item["selections"] = []
                 item["candidats"] = []
 
+        # ── Marchés combinés (très populaires chez les bookmakers) ──
+
+        elif famille == "resultat_et_buts":
+            # 1X2 + Over 1.5, 1X2 + Over 2.5, 1X2 + Under 2.5
+            combos = []
+            for seuil in [1.5, 2.5]:
+                for res in ["domicile", "nul", "exterieur"]:
+                    combos.append(f"{res}_et_plus_{seuil}")
+                for res in ["domicile", "nul", "exterieur"]:
+                    combos.append(f"{res}_et_moins_{seuil}")
+            item["selections"] = combos[:15]
+            item["note"] = "Marché combiné 1X2+Buts. Probabilité = P(résultat) × P(seuil). Ajuster pour corrélation."
+
+        elif famille == "resultat_et_btts":
+            # 1X2 + BTTS Oui/Non
+            combos = []
+            for res in ["domicile", "nul", "exterieur"]:
+                combos.append(f"{res}_et_btts_oui")
+                combos.append(f"{res}_et_btts_non")
+            item["selections"] = combos
+            item["note"] = "Marché combiné 1X2+BTTS. Probabilité = P(résultat) × P(BTTS). Ajuster pour corrélation."
+
+        elif famille == "double_chance_et_buts":
+            combos = []
+            for dc in ["1x", "12", "x2"]:
+                for seuil in [1.5, 2.5]:
+                    combos.append(f"{dc}_et_plus_{seuil}")
+            item["selections"] = combos[:12]
+            item["note"] = "Double Chance + Buts. Plus safe que 1X2+Buts."
+
+        elif famille == "handicap_1up_2up":
+            # 1X2 1up (Handicap 1:0) et 1X2 2up (Handicap 2:0) — spécifiques Afrique
+            item["selections"] = [
+                "domicile_1up", "nul_1up", "exterieur_1up",
+                "domicile_2up", "nul_2up", "exterieur_2up",
+            ]
+            item["note"] = "Handicap 1:0 ou 2:0. Le favori doit gagner par 2 buts d'écart pour le 1up, 3 pour le 2up."
+
+        elif famille == "equipe_marque_buts":
+            item["selections"] = [
+                "domicile_plus_0.5", "domicile_plus_1.5", "domicile_plus_2.5",
+                "exterieur_plus_0.5", "exterieur_plus_1.5", "exterieur_plus_2.5",
+            ]
+            item["note"] = "Buts par équipe. Moins volatile que le total buts."
+
+        elif famille == "gagne_sans_encaisser":
+            item["selections"] = ["domicile_oui", "domicile_non", "exterieur_oui", "exterieur_non"]
+            item["note"] = "Win to Nil. Combine victoire + clean sheet."
+
+        elif famille == "mi_temps_resultat":
+            # Résultat 1ère mi-temps uniquement (pas HT/FT complet)
+            item["selections"] = ["victoire_domicile", "nul", "victoire_exterieur"]
+            item["periode"] = "1ere_mi_temps"
+            item["note"] = "Résultat à la mi-temps. Souvent plus serré que le résultat final."
+
         else:
             return None  # Famille non reconnue
 
@@ -267,9 +322,15 @@ class AnalysteMultiMarchesAgent(BaseAgent):
     def _default_marches(self) -> List[Dict[str, Any]]:
         """Liste par défaut si pas de config."""
         return [
+            {"famille": "resultat", "periode": "fin_de_match", "selections": ["victoire_domicile", "nul", "victoire_exterieur"]},
+            {"famille": "double_chance", "periode": "fin_de_match", "selections": ["1x", "12", "x2"]},
             {"famille": "total_buts", "periode": "fin_de_match", "selections": ["plus_1.5", "plus_2.5", "plus_3.5"]},
-            {"famille": "cartons", "periode": "fin_de_match", "selections": ["plus_3.5", "plus_4.5"]},
             {"famille": "btts", "periode": "fin_de_match", "selections": ["oui", "non"]},
+            {"famille": "resultat_et_buts", "periode": "fin_de_match", "selections": ["domicile_et_plus_1.5", "domicile_et_plus_2.5"]},
+            {"famille": "resultat_et_btts", "periode": "fin_de_match", "selections": ["domicile_et_btts_oui", "exterieur_et_btts_non"]},
+            {"famille": "handicap_1up_2up", "periode": "fin_de_match", "selections": ["domicile_1up", "nul_1up"]},
+            {"famille": "equipe_marque_buts", "periode": "fin_de_match", "selections": ["domicile_plus_0.5", "exterieur_plus_0.5"]},
+            {"famille": "cartons", "periode": "fin_de_match", "selections": ["plus_3.5", "plus_4.5"]},
         ]
 
     # ------------------------------------------------------------------

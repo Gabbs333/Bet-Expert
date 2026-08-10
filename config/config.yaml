@@ -42,6 +42,21 @@ marches_niveau_1_actifs:
     par_equipe: true
   - famille: "buteur_passeur"
     periodes: ["fin_de_match"]
+  # ── Marchés combinés (analysables avec le SAF) ──
+  - famille: "resultat_et_buts"
+    periodes: ["fin_de_match"]
+  - famille: "resultat_et_btts"
+    periodes: ["fin_de_match"]
+  - famille: "double_chance_et_buts"
+    periodes: ["fin_de_match"]
+  - famille: "handicap_1up_2up"
+    periodes: ["fin_de_match"]
+  - famille: "equipe_marque_buts"
+    periodes: ["fin_de_match"]
+  - famille: "gagne_sans_encaisser"
+    periodes: ["fin_de_match"]
+  - famille: "mi_temps_resultat"
+    periodes: ["1ere_mi_temps"]
 
 marches_niveau_2_actifs: []
 

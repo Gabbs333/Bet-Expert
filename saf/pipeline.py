@@ -60,23 +60,40 @@ class SAFPipeline:
     """Orchestrateur du pipeline SAF v2.0."""
 
     # MRI, Volatility, Match Templates — SAF Chapters 44, 48, 69
-    _MRI = {"double_chance":97,"under_45":95,"over_15":91,"over_25":82,"over_05":93,"btts":77,"1x2":85,"total_buts":82,"over_35":63,"victoire_btts":58,"score_exact":21}
-    _VOL = {"double_chance":8,"under_45":12,"over_15":19,"over_25":28,"btts":31,"1x2":35,"over_35":45,"score_exact":84}
+    _MRI = {
+        "double_chance":97, "under_45":95, "over_05":93, "over_15":91,
+        "handicap_asiatique":91, "equipe_marque":88, "1x2":85,
+        "over_25":82, "total_buts":82, "btts":77, "over_35":63,
+        "victoire_btts":58, "score_exact":21,
+        # Marchés combinés
+        "double_chance_et_buts":88, "resultat_et_buts":78,
+        "resultat_et_btts":72, "handicap_1up_2up":68,
+        "gagne_sans_encaisser":74, "mi_temps_resultat":65,
+        "equipe_marque_buts":85, "cartons":62,
+    }
+    _VOL = {
+        "double_chance":8, "under_45":12, "over_15":19, "over_25":28,
+        "btts":31, "1x2":35, "over_35":45, "score_exact":84,
+        "double_chance_et_buts":25, "resultat_et_buts":38,
+        "resultat_et_btts":42, "handicap_1up_2up":40,
+        "gagne_sans_encaisser":38, "mi_temps_resultat":44,
+        "equipe_marque_buts":24, "cartons":30,
+    }
     _TEMPLATES = {
-        "championnat": {"rec":["double_chance","over_15","over_25"],"avoid":["score_exact"]},
-        "coupe_nationale": {"rec":["double_chance","under_45"],"avoid":["1x2"]},
+        "championnat": {"rec":["double_chance","over_15","over_25","equipe_marque_buts","double_chance_et_buts"],"avoid":["score_exact"]},
+        "coupe_nationale": {"rec":["double_chance","under_45","handicap_1up_2up"],"avoid":["1x2"]},
         "qualification": {"rec":["under_45","double_chance"],"avoid":["over_35"]},
-        "finale": {"rec":["under_45","double_chance"],"avoid":["1x2","over_25","btts"]},
+        "finale": {"rec":["under_45","double_chance","gagne_sans_encaisser"],"avoid":["1x2","over_25","btts"]},
         "amical": {"rec":["over_15","btts"],"avoid":["1x2"]},
-        "autre": {"rec":["double_chance","over_15","over_25","btts"],"avoid":["score_exact"]},
+        "autre": {"rec":["double_chance","over_15","over_25","btts","equipe_marque_buts"],"avoid":["score_exact"]},
     }
 
     # Timeouts SAF v2.0 — augmentés pour ingestion complète des données
-    TIMEOUT_WEB_RESEARCH = 45       # Extraction via deepseek-chat (~10s) + Tavily (~8s)
+    TIMEOUT_WEB_RESEARCH = 50       # Extraction via deepseek-chat (~10s) + Tavily (~8s)
     TIMEOUT_ENRICHMENT = 35         # APIs externes
     TIMEOUT_ANALYST_1X2 = 120       # Analyste avec données web riches
-    TIMEOUT_ANALYST_MULTI = 180     # Multi-marchés avec données complètes
-    TIMEOUT_SAF_SCORE = 20
+    TIMEOUT_ANALYST_MULTI = 300     # Multi-marchés avec 16 familles combinées
+    TIMEOUT_SAF_SCORE = 30
 
     def __init__(self, orchestrator):
         self._orch = orchestrator
@@ -170,6 +187,7 @@ class SAFPipeline:
                 },
                 "risk_profile": risk_profile,
                 "avg_csi": sum(c.saf_score.adjusted_total for c in candidates if c.saf_score) / max(1, sum(1 for c in candidates if c.saf_score)),
+                "avg_csi_clarity": sum(c.csi.total for c in candidates if c.csi) / max(1, sum(1 for c in candidates if c.csi)),
                 "avg_saf": sum(s["saf_score"] for s in result.saf_scores) / max(1, len(result.saf_scores)),
             }
 
@@ -326,7 +344,12 @@ class SAFPipeline:
                         # Injecter les cotes web au top-level (prompt §2.4)
                         if web_result.odds_1x2:
                             analyst_input["cotes_web"] = web_result.odds_1x2
-                            result.web_odds[match_name] = web_result.odds_1x2
+                            # Stocker avec méta-données pour le mapping
+                            result.web_odds[match_name] = {
+                                **web_result.odds_1x2,
+                                "over_under": web_result.odds_over_under or [],
+                                "btts": web_result.odds_btts or {},
+                            }
                         # Résumé lisible
                         resume_parts = []
                         if web_result.recent_form_home:
@@ -429,19 +452,28 @@ class SAFPipeline:
 
             from saf.score_calculator import SAFScoreCalculator
             calc = SAFScoreCalculator(self._provider)
+            a1x2_dict = self._safe_to_dict(a1x2) if a1x2 else {}
+            multi_list = [a for a in result.analyses_multi if a["match"] == match_name]
             saf_score, sci, dq = await asyncio.wait_for(
                 calc.compute_full(
                     analyst_input, candidate,
-                    analyst_1x2=self._safe_to_dict(a1x2),
-                    analyst_multi=[
-                        a for a in result.analyses_multi if a["match"] == match_name
-                    ],
+                    analyst_1x2=a1x2_dict,
+                    analyst_multi=multi_list,
                 ),
                 timeout=self.TIMEOUT_SAF_SCORE
             )
             candidate.saf_score = saf_score
             candidate.sci = sci
             candidate.data_quality = dq
+
+            # ── CSI (ClaritySelectionIndex) — 11 facteurs distincts ──
+            csi = calc.compute_clarity_index(
+                analyst_input, candidate,
+                analyst_1x2=a1x2_dict,
+                analyst_multi=multi_list,
+            )
+            candidate.csi = csi
+
             result.saf_scores.append({
                 "match": match_name,
                 "saf_score": round(saf_score.adjusted_total, 1),
@@ -450,7 +482,9 @@ class SAFPipeline:
                 "sci_level": sci.level.value,
                 "data_quality": round(dq.total, 1),
                 "data_quality_level": dq.level,
-                "csi": round(saf_score.adjusted_total, 1),  # CSI = SAF score (v2.0 §29)
+                "csi": round(saf_score.adjusted_total, 1),  # CSI (§29) = SAF adjusted
+                "csi_clarity": round(csi.total, 1) if csi else 0,  # CSI Clarity (/85)
+                "csi_qualification": csi.qualification if csi else "?",
                 "context_score": round(candidate.context_score.raw_total, 1) if candidate.context_score else 0,
                 "vsi": round(candidate.vsi.total, 1) if candidate.vsi else 50,
             })
@@ -598,28 +632,68 @@ class SAFPipeline:
         return 30
 
     def _map_web_odd(self, opp, w_odds: dict) -> float | None:
-        """Mappe une opportunité (dict ou Opportunity) vers une cote web réelle."""
+        """Mappe une opportunité vers une cote web réelle.
+
+        Gère : 1X2, double chance (dérivé), over/under, BTTS.
+        """
         if isinstance(opp, dict):
             ml = (opp.get("famille", "") or opp.get("marche", "")).lower()
             sel = (opp.get("selection", "") or "").lower()
+            cible = opp.get("cible")
         else:
             ml = opp.marche.lower()
             sel = (opp.selection or "").lower()
+            cible = getattr(opp, 'cible', None)
         if not w_odds or len(w_odds) < 3:
             return None
+
+        # ── 1X2 ──
         if "victoire_domicile" in ml or ("1x2" in ml and "domicile" in sel):
             return w_odds.get("1")
         if "victoire_exterieur" in ml or ("1x2" in ml and "exterieur" in sel):
             return w_odds.get("2")
         if "nul" in ml or ("1x2" in ml and "nul" in sel):
             return w_odds.get("X")
-        if "double_chance" in ml or "1x" in ml or "x2" in ml or "12" in ml:
-            if ("1x" in ml or "1x" in sel) and "1" in w_odds and "X" in w_odds:
-                return round(1.0/(1.0/w_odds["1"]+1.0/w_odds["X"]),2)
-            if ("x2" in ml or "x2" in sel) and "X" in w_odds and "2" in w_odds:
-                return round(1.0/(1.0/w_odds["X"]+1.0/w_odds["2"]),2)
-            if ("12" in ml or "12" in sel) and "1" in w_odds and "2" in w_odds:
-                return round(1.0/(1.0/w_odds["1"]+1.0/w_odds["2"]),2)
+
+        # ── Double Chance (dérivé de 1X2) ──
+        if "double_chance" in ml or ml in ("1x", "x2", "12"):
+            if ("1x" in ml or "1x" in sel) and w_odds.get("1") and w_odds.get("X"):
+                return round(1.0 / (1.0 / w_odds["1"] + 1.0 / w_odds["X"]), 2)
+            if ("x2" in ml or "x2" in sel) and w_odds.get("X") and w_odds.get("2"):
+                return round(1.0 / (1.0 / w_odds["X"] + 1.0 / w_odds["2"]), 2)
+            if ("12" in ml or "12" in sel) and w_odds.get("1") and w_odds.get("2"):
+                return round(1.0 / (1.0 / w_odds["1"] + 1.0 / w_odds["2"]), 2)
+
+        # ── Over/Under (depuis odds_over_under si dispo) ──
+        ou_odds = w_odds.get("over_under", []) or w_odds.get("odds_over_under", [])
+        if ou_odds and ("total_buts" in ml or "over_" in ml or "under_" in ml or "plus_" in ml or "moins_" in ml):
+            # Chercher la ligne correspondante (ex: over_15 → ligne 1.5)
+            target_line = None
+            for line_str in ["1.5", "2.5", "3.5", "0.5", "4.5"]:
+                if line_str in ml or line_str in sel:
+                    target_line = float(line_str)
+                    break
+            if target_line is None and cible:
+                try:
+                    target_line = float(str(cible).replace(",", "."))
+                except (ValueError, TypeError):
+                    pass
+            if target_line:
+                for entry in ou_odds:
+                    if isinstance(entry, dict) and abs(entry.get("line", 99) - target_line) < 0.1:
+                        if "over" in ml or "plus" in ml or "over" in sel or "plus" in sel:
+                            return entry.get("over")
+                        if "under" in ml or "moins" in ml or "under" in sel or "moins" in sel:
+                            return entry.get("under")
+
+        # ── BTTS (depuis odds_btts si dispo) ──
+        btts_odds = w_odds.get("btts") or w_odds.get("odds_btts", {})
+        if btts_odds and "btts" in ml:
+            if "oui" in sel or "yes" in sel:
+                return btts_odds.get("yes") or btts_odds.get("oui")
+            if "non" in sel or "no" in sel:
+                return btts_odds.get("no") or btts_odds.get("non")
+
         return None
 
     def _template_strategy_note(self, comp_type: str) -> str:
@@ -768,6 +842,8 @@ class SAFPipeline:
                 "multi": [],
                 "saf_context": {
                     "csi": candidate.saf_score.adjusted_total if candidate.saf_score else 0,
+                    "csi_clarity": candidate.csi.total if candidate.csi else 0,
+                    "csi_qualification": candidate.csi.qualification if candidate.csi else "?",
                     "context_score": candidate.context_score.raw_total if candidate.context_score else 0,
                     "vsi": candidate.vsi.total if candidate.vsi else 50,
                     "red_flags": len(candidate.red_flags.flags) if candidate.red_flags else 0,

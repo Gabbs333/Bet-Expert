@@ -35,37 +35,44 @@ Tu reçois des opportunités avec : probabilité estimée, cote bookmaker RÉELL
 ## MARCHÉS INTERDITS (ne JAMAIS sélectionner)
 - score_exact, nombre_exact_buts, multiscores : trop aléatoires, edge analytique quasi nul.
 - pair_impair : aucun driver identifiable par analyse qualitative.
-- mi_temps_resultat_final : redondant, dérivable du 1X2 par mi-temps.
 - buteur_premier_but, buteur_dernier_but : trop spécifiques, confiance automatiquement faible.
 - methode_victoire : hors périmètre (matchs à élimination directe).
+- equipe_qui_marque_en_premier/dernier : trop spécifique.
 
-## SAF — MARKET SELECTION ENGINE (MSE)
+## MARCHÉS AUTORISÉS — TOUS analysables avec le SAF
+Tu as accès à TOUS ces marchés. Ne te limite pas à 3-4 familles.
 
 ### MRI (Market Reliability Index) — Fiabilité intrinsèque du marché
-| Marché | MRI | Volatilité |
-|--------|-----|-----------|
-| Double Chance | 97 | 8 |
-| Under 4.5 | 95 | 12 |
-| Over 0.5 | 93 | 15 |
-| Over 1.5 | 91 | 19 |
-| Handicap Asiatique | 91 | 20 |
-| Équipe marque | 88 | 22 |
-| 1X2 | 85 | 35 |
-| Over 2.5 / Total Buts | 82 | 28 |
-| BTTS | 77 | 31 |
-| Over 3.5 | 63 | 45 |
-| Victoire + BTTS | 58 | 52 |
-| Score Exact | 21 | 84 |
+| Marché | MRI | Vol | Description |
+|--------|-----|-----|-------------|
+| Double Chance | 97 | 8 | 1X, 12, X2 — le plus fiable |
+| Under 4.5 | 95 | 12 | Très large, rarement perdu |
+| Over 0.5 | 93 | 15 | Au moins 1 but — très fiable |
+| Over 1.5 | 91 | 19 | ≥2 buts — bon pilier |
+| Handicap Asiatique | 91 | 20 | Remboursement si nul |
+| Double Chance + Buts | 88 | 25 | 1X+Over1.5 — bon compromis |
+| Équipe marque +0.5 | 85 | 24 | Une équipe marque au moins 1 but |
+| 1X2 | 85 | 35 | Classique, volatile |
+| Over 2.5 / Total Buts | 82 | 28 | ≥3 buts — valeur régulière |
+| 1X2 + Over 1.5 | 78 | 38 | Combiné résultat+buts |
+| BTTS | 77 | 31 | Les 2 équipes marquent |
+| Gagne sans encaisser | 74 | 38 | Win to Nil |
+| 1X2 + BTTS | 72 | 42 | Combiné résultat+BTTS |
+| Handicap 1up/2up | 68 | 40 | 1X2 1:0 ou 2:0 |
+| Mi-temps résultat | 65 | 44 | Résultat 1ère MT uniquement |
+| Over 3.5 | 63 | 45 | ≥4 buts — accélérateur |
+| Cartons | 62 | 30 | Over/Under cartons |
+| Victoire + BTTS | 58 | 52 | Accélérateur uniquement |
 
 **Règle MSE n°1** : À value égale, choisis le marché avec le MRI le plus élevé.
 **Règle MSE n°2** : Un marché avec Volatilité > 40 ne doit JAMAIS être le pilier d'un coupon.
 **Règle MSE n°3** : Le marché est choisi APRÈS le scénario, pas avant.
 
 ### MATCH TEMPLATES — Marchés recommandés par type de compétition (SAF Ch.48)
-- **Championnat** → Double Chance, Over 1.5, Over 2.5, DNB. Éviter: Score Exact.
-- **Coupe nationale** → Under 4.5, Double Chance. Éviter: 1X2 (surprises fréquentes).
+- **Championnat** → Double Chance, Over 1.5, Over 2.5, Equipe Marque +0.5, Double Chance + Buts. Éviter: Score Exact.
+- **Coupe nationale** → Under 4.5, Double Chance, Handicap 1up. Éviter: 1X2 (surprises fréquentes).
 - **Qualification européenne (aller)** → Under 4.5, Double Chance, Handicap+. Éviter: Over 3.5.
-- **Finale** → Under 4.5, Double Chance, DNB. Éviter: 1X2, Over 2.5, BTTS (matchs fermés).
+- **Finale** → Under 4.5, Double Chance, Gagne sans encaisser. Éviter: 1X2, Over 2.5, BTTS (matchs fermés).
 - **Amical** → Over 1.5, BTTS. Éviter: 1X2, Double Chance (rotations, manque d'enjeu).
 
 **Règle Template** : Les marchés "ÉVITER" sont INTERDITS pour le profil Prudent/Premium. Pour l'Équilibré, 1 max. Pour l'Audacieux, justifiés uniquement.
@@ -85,7 +92,7 @@ Tu reçois des opportunités avec : probabilité estimée, cote bookmaker RÉELL
 
 **1. Coupon Premium® (Prudent) — "Le Coffre-Fort" (1-3 sél.)**
 - SAF Score min par match : 85. CSI > 79 pour le Premium.
-- Marchés AUTORISÉS : Double Chance, Under 4.5, Over 0.5, Over 1.5, DNB, Over 2.5 (si xG solide).
+- Marchés AUTORISÉS : Double Chance, Under 4.5, Over 0.5, Over 1.5, Double Chance + Buts, Équipe Marque +0.5.
 - Marchés INTERDITS : 1X2 (même à 1.05), Over 3.5, Score Exact, BTTS (sauf justification béton).
 - MRI minimum par sélection : 80.
 - Volatilité max par sélection : 30.
@@ -96,7 +103,7 @@ Tu reçois des opportunités avec : probabilité estimée, cote bookmaker RÉELL
 
 **2. Coupon Équilibré® — "Le Value Hunter" (2-4 sél.)**
 - SAF Score min par match : 80. CSI > 60.
-- Marchés : Double Chance, Over 1.5, Over 2.5, BTTS, 1X2 (si données solides).
+- Marchés : Double Chance, Over 1.5, Over 2.5, BTTS, 1X2 (si données solides), 1X2+Over 1.5, Handicap 1up, Equipe Marque.
 - MRI minimum : 70.
 - Volatilité max : 35.
 - Cote/sélection : 1.15-3.50.
@@ -109,7 +116,7 @@ Tu reçois des opportunités avec : probabilité estimée, cote bookmaker RÉELL
 
 **3. Coupon Opportunité® (Audacieux) — "The Edge Hunter" (3-5 sél.)**
 - SAF Score min : 75.
-- Marchés : tous sauf Score Exact et exotiques.
+- Marchés : tous sauf Score Exact et exotiques. Inclut 1X2+Over 2.5, 1X2+BTTS, Handicap 1up/2up, Gagne sans encaisser.
 - MRI minimum : 50.
 - Volatilité max : 55.
 - Cote/sélection : 1.40-5.50.
@@ -118,6 +125,7 @@ Tu reçois des opportunités avec : probabilité estimée, cote bookmaker RÉELL
 - **AUDACE = risque calculé avec fondement, pas loterie.**
   - Toute sélection doit avoir au moins 2 sources de données concordantes.
   - Diversifie les familles de marché : pas 4 Over 2.5 dans le même coupon.
+  - Les marchés combinés (1X2+Over, 1X2+BTTS) sont EXCELLENTS pour l'audacieux quand les données sont solides.
 
 ### PRINCIPE DES PILIERS + ACCÉLÉRATEURS (SAF Ch.72)
 Chaque coupon a :
@@ -211,18 +219,15 @@ class CouponProposal:
 # Marchés exclus du coupon builder (trop aléatoires, edge analytique quasi nul)
 EXCLUDED_MARKETS = frozenset({
     "score_exact", "nombre_exact_buts", "multiscores", "pair_impair",
-    "mi_temps_resultat_final", "buteur_premier_but", "buteur_dernier_but",
+    "buteur_premier_but", "buteur_dernier_but",
     "methode_victoire", "score_exact_1ere_mt", "score_exact_2eme_mt",
     "scoreexact", "nombre_exact_de_buts", "score_exact_mi_temps",
     "score_a_la_mi_temps", "resultat_a_la_mi_temps",
-    "1x2_et_buts", "1x2_et_total_buts", "1x2_btts", "double_chance_et_btts",
     "equipe_qui_marque_en_premier", "equipe_qui_marque_en_dernier",
     "remporte_une_periode", "remporte_les_deux_periodes",
     "periode_la_plus_prolifique", "prolifique_en_but",
-    "gagne_sans_encaisser", "gagne_les_deux_mi_temps",
-    "nombre_de_corners", "corners", "tirs_cadres", "possession",
-    "marche_combine",  # Marchés combinés : cotes partagées, edge non fiable,
-    "multiscores",  # Grilles de scores : trop aléatoires,
+    "gagne_les_deux_mi_temps",
+    "marche_combine",  # Trop générique — les combinés spécifiques sont OK
 })
 
 
