@@ -278,7 +278,7 @@ class WebResearchAgentV3:
         all_results = []
         seen_urls = set()
         async with aiohttp.ClientSession() as session:
-            for query in queries[:8]:  # Jusqu'à 8 requêtes (au lieu de 3)
+            for query in queries[:6]:  # 6 requêtes (équilibre vitesse/couverture)
                 try:
                     async with session.post(
                         "https://api.tavily.com/search",

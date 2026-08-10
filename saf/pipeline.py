@@ -89,7 +89,7 @@ class SAFPipeline:
     }
 
     # Timeouts SAF v2.0 — augmentés pour ingestion complète des données
-    TIMEOUT_WEB_RESEARCH = 70       # 8 requêtes × 12s + extraction riche (8K tokens)
+    TIMEOUT_WEB_RESEARCH = 120      # 6 requêtes × 10s + extraction riche (8K tokens)
     TIMEOUT_ENRICHMENT = 35         # APIs externes
     TIMEOUT_ANALYST_1X2 = 120       # Analyste avec données web riches
     TIMEOUT_ANALYST_MULTI = 300     # Multi-marchés avec 16 familles combinées
@@ -453,15 +453,16 @@ class SAFPipeline:
             from saf.score_calculator import SAFScoreCalculator
             calc = SAFScoreCalculator(self._provider)
             a1x2_dict = self._safe_to_dict(a1x2) if a1x2 else {}
-            multi_list = [a for a in result.analyses_multi if a["match"] == match_name]
-            saf_score, sci, dq = await asyncio.wait_for(
-                calc.compute_full(
-                    analyst_input, candidate,
-                    analyst_1x2=a1x2_dict,
-                    analyst_multi=multi_list,
-                ),
-                timeout=self.TIMEOUT_SAF_SCORE
-            )
+            multi_list = [a for a in result.analyses_multi if a.get("match") == match_name]
+            try:
+                saf_score, sci, dq = await asyncio.wait_for(
+                    calc.compute_full(
+                        analyst_input, candidate,
+                        analyst_1x2=a1x2_dict,
+                        analyst_multi=multi_list,
+                    ),
+                    timeout=self.TIMEOUT_SAF_SCORE
+                )
             candidate.saf_score = saf_score
             candidate.sci = sci
             candidate.data_quality = dq
