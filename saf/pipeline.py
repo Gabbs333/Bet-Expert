@@ -454,15 +454,14 @@ class SAFPipeline:
             calc = SAFScoreCalculator(self._provider)
             a1x2_dict = self._safe_to_dict(a1x2) if a1x2 else {}
             multi_list = [a for a in result.analyses_multi if a.get("match") == match_name]
-            try:
-                saf_score, sci, dq = await asyncio.wait_for(
-                    calc.compute_full(
-                        analyst_input, candidate,
-                        analyst_1x2=a1x2_dict,
-                        analyst_multi=multi_list,
-                    ),
-                    timeout=self.TIMEOUT_SAF_SCORE
-                )
+            saf_score, sci, dq = await asyncio.wait_for(
+                calc.compute_full(
+                    analyst_input, candidate,
+                    analyst_1x2=a1x2_dict,
+                    analyst_multi=multi_list,
+                ),
+                timeout=self.TIMEOUT_SAF_SCORE
+            )
             candidate.saf_score = saf_score
             candidate.sci = sci
             candidate.data_quality = dq
