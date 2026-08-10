@@ -693,6 +693,11 @@ class APIFootballSource(DataSource):
     Gratuit : 100 requêtes/jour sur le plan FREE.
     """
 
+    # Compteur de quota global (partagé entre toutes les instances)
+    _daily_call_count: int = 0
+    _daily_limit: int = 90  # Marge de sécurité (100 - 10 pour la découverte)
+    _rate_limited: bool = False
+
     def __init__(self, api_key: str | None = None, base_url: str | None = None) -> None:
         self._api_key = api_key or os.getenv("ENRICHMENT_API_KEY", "")
         self._base_url = base_url or os.getenv(
@@ -713,19 +718,20 @@ class APIFootballSource(DataSource):
             raise EnrichmentError(
                 "API-Football non configurée. Définissez ENRICHMENT_API_KEY."
             )
+        # Vérifier le quota avant d'appeler
+        if APIFootballSource._rate_limited:
+            raise EnrichmentError("API-Football: quota journalier épuisé, enrichissement désactivé")
+        if APIFootballSource._daily_call_count >= APIFootballSource._daily_limit:
+            APIFootballSource._rate_limited = True
+            logger.warning("API-Football: quota atteint (%d/%d), enrichissement désactivé pour préserver la découverte",
+                          APIFootballSource._daily_call_count, APIFootballSource._daily_limit)
+            raise EnrichmentError("API-Football: quota journalier atteint")
         return await self._fetch_real(equipe_domicile, equipe_exterieur, competition)
 
     async def _fetch_real(
         self, equipe_domicile: str, equipe_exterieur: str, competition: str
     ) -> EnrichedMatchData:
-        """Récupération réelle via API-Football.
-
-        Endpoints utilisés (tous dispo en gratuit) :
-          - /teams : résolution nom → ID
-          - /fixtures : derniers matchs (forme récente)
-          - /fixtures/headtohead : confrontations directes
-          - /standings : classement
-        """
+        """Récupération réelle via API-Football."""
         import uuid
 
         headers = {"x-apisports-key": self._api_key}
@@ -739,34 +745,58 @@ class APIFootballSource(DataSource):
         )
 
         async with httpx.AsyncClient(timeout=30) as client:
-            dom_id = await self._resolve_team_id(client, headers, equipe_domicile)
-            ext_id = await self._resolve_team_id(client, headers, equipe_exterieur)
+            dom_id = await self._api_call(client, headers, "/teams", {"search": equipe_domicile}, "team search home")
+            dom_id = dom_id[0]["team"]["id"] if isinstance(dom_id, list) and dom_id else None
+            ext_id = await self._api_call(client, headers, "/teams", {"search": equipe_exterieur}, "team search away")
+            ext_id = ext_id[0]["team"]["id"] if isinstance(ext_id, list) and ext_id else None
 
             if dom_id and ext_id:
-                # 1. Derniers matchs (via /fixtures) — dispo en gratuit
                 await self._fetch_recent_fixtures(client, headers, dom_id, data, domicile=True)
                 await self._fetch_recent_fixtures(client, headers, ext_id, data, domicile=False)
-
-                # 2. H2H
                 await self._fetch_h2h(client, headers, dom_id, ext_id, data)
-
-                # 3. Classement
                 if competition:
                     await self._fetch_standings(
                         client, headers, competition,
                         equipe_domicile, equipe_exterieur, data,
                     )
 
-        # xG, possession et données avancées ne sont pas disponibles
-        # via le plan gratuit API-Football — ces champs restent à 0/zéro
-        # L'analyste utilisera ses connaissances pour compenser.
         logger.info(
-            "API-Football: %s vs %s — %d+%d matchs, %d H2H, #%d vs #%d",
+            "API-Football: %s vs %s — %d+%d matchs, %d H2H, #%d vs #%d (quota: %d/%d)",
             equipe_domicile, equipe_exterieur,
             len(data.forme_domicile.derniers_matchs), len(data.forme_exterieur.derniers_matchs),
             len(data.h2h), data.classement_domicile, data.classement_exterieur,
+            APIFootballSource._daily_call_count, APIFootballSource._daily_limit,
         )
         return data
+
+    async def _api_call(
+        self, client: httpx.AsyncClient, headers: dict, path: str,
+        params: dict, label: str = ""
+    ) -> dict | list | None:
+        """Wrapper qui compte les appels API et gère le rate limiting."""
+        APIFootballSource._daily_call_count += 1
+        try:
+            resp = await client.get(
+                f"{self._base_url}{path}", headers=headers, params=params
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            # Détecter le rate limit dans la réponse
+            if data.get("errors"):
+                err = data["errors"]
+                err_str = str(err).lower()
+                if "limit" in err_str or "reach" in err_str or "rate" in err_str:
+                    APIFootballSource._rate_limited = True
+                    logger.warning("API-Football rate limit détecté dans la réponse")
+            # Vérifier les headers de rate limit
+            remaining = resp.headers.get("x-ratelimit-requests-remaining")
+            if remaining and int(remaining) <= 5:
+                APIFootballSource._rate_limited = True
+                logger.warning("API-Football: seulement %s requêtes restantes", remaining)
+            return data.get("response")
+        except Exception as e:
+            logger.debug("API-Football %s: %s", label, str(e)[:80])
+            return None
 
     async def _resolve_team_id(
         self, client: httpx.AsyncClient, headers: dict[str, str], team_name: str
@@ -788,74 +818,68 @@ class APIFootballSource(DataSource):
         self, client: httpx.AsyncClient, headers: dict[str, str],
         team_id: int, data: EnrichedMatchData, domicile: bool,
     ) -> None:
-        """Récupère les 8 derniers matchs via /fixtures (dispo en gratuit)."""
-        try:
-            resp = await client.get(
-                f"{self._base_url}/fixtures",
-                headers=headers,
-                params={"team": team_id, "season": "2025"},
-            )
-            resp.raise_for_status()
-            fixtures = resp.json().get("response", [])
-            if not isinstance(fixtures, list):
-                return
+        """Récupère les 8 derniers matchs via /fixtures."""
+        fixtures = await self._api_call(
+            client, headers, "/fixtures",
+            {"team": team_id, "season": "2025"},
+            "fixtures team",
+        )
+        if not fixtures or not isinstance(fixtures, list):
+            return
 
-            matchs: list[MatchRecord] = []
-            for fix in fixtures[-8:]:
-                t = fix.get("teams", {})
-                g = fix.get("goals", {})
-                f = fix.get("fixture", {})
-                home_name = t.get("home", {}).get("name", "")
-                away_name = t.get("away", {}).get("name", "")
-                is_home = t.get("home", {}).get("id") == team_id
+        matchs: list[MatchRecord] = []
+        for fix in fixtures[-8:]:
+            t = fix.get("teams", {})
+            g = fix.get("goals", {})
+            f = fix.get("fixture", {})
+            home_name = t.get("home", {}).get("name", "")
+            away_name = t.get("away", {}).get("name", "")
+            is_home = t.get("home", {}).get("id") == team_id
 
-                goals_for = g.get("home") if is_home else g.get("away")
-                goals_against = g.get("away") if is_home else g.get("home")
-                gf = goals_for or 0
-                ga = goals_against or 0
+            goals_for = g.get("home") if is_home else g.get("away")
+            goals_against = g.get("away") if is_home else g.get("home")
+            gf = goals_for or 0
+            ga = goals_against or 0
 
-                if gf > ga:
-                    resultat = "V"
-                elif gf == ga:
-                    resultat = "N"
-                else:
-                    resultat = "D"
-
-                matchs.append(MatchRecord(
-                    date=f.get("date", "")[:10] if f.get("date") else "",
-                    adversaire=away_name if is_home else home_name,
-                    resultat=resultat,
-                    score=f"{gf}-{ga}",
-                    domicile=is_home,
-                    buts_marques=gf,
-                    buts_encaisses=ga,
-                    competition=fix.get("league", {}).get("name", ""),
-                ))
-
-            form = TeamForm(
-                derniers_matchs=matchs,
-                derniers_resultats=[m.resultat for m in matchs],
-                nb_victoires=sum(1 for m in matchs if m.resultat == "V"),
-                nb_nuls=sum(1 for m in matchs if m.resultat == "N"),
-                nb_defaites=sum(1 for m in matchs if m.resultat == "D"),
-            )
-            if matchs:
-                form.buts_marques_moyen = round(
-                    sum(m.buts_marques for m in matchs) / len(matchs), 1
-                )
-                form.buts_encaisses_moyen = round(
-                    sum(m.buts_encaisses for m in matchs) / len(matchs), 1
-                )
-
-            if domicile:
-                data.forme_domicile = form
+            if gf > ga:
+                resultat = "V"
+            elif gf == ga:
+                resultat = "N"
             else:
-                data.forme_exterieur = form
+                resultat = "D"
 
-            logger.info("API-Football: %d matchs récupérés pour team %d", len(matchs), team_id)
+            matchs.append(MatchRecord(
+                date=f.get("date", "")[:10] if f.get("date") else "",
+                adversaire=away_name if is_home else home_name,
+                resultat=resultat,
+                score=f"{gf}-{ga}",
+                domicile=is_home,
+                buts_marques=gf,
+                buts_encaisses=ga,
+                competition=fix.get("league", {}).get("name", ""),
+            ))
 
-        except Exception as e:
-            logger.warning("API-Football: fixtures team %d: %s", team_id, e)
+        form = TeamForm(
+            derniers_matchs=matchs,
+            derniers_resultats=[m.resultat for m in matchs],
+            nb_victoires=sum(1 for m in matchs if m.resultat == "V"),
+            nb_nuls=sum(1 for m in matchs if m.resultat == "N"),
+            nb_defaites=sum(1 for m in matchs if m.resultat == "D"),
+        )
+        if matchs:
+            form.buts_marques_moyen = round(
+                sum(m.buts_marques for m in matchs) / len(matchs), 1
+            )
+            form.buts_encaisses_moyen = round(
+                sum(m.buts_encaisses for m in matchs) / len(matchs), 1
+            )
+
+        if domicile:
+            data.forme_domicile = form
+        else:
+            data.forme_exterieur = form
+
+        logger.info("API-Football: %d matchs récupérés pour team %d", len(matchs), team_id)
 
     async def _fetch_team_stats(
         self,
@@ -929,37 +953,32 @@ class APIFootballSource(DataSource):
         data: EnrichedMatchData,
     ) -> None:
         """Récupère l'historique des confrontations directes."""
-        try:
-            resp = await client.get(
-                f"{self._base_url}/fixtures/headtohead",
-                headers=headers,
-                params={"h2h": f"{team1_id}-{team2_id}", "last": 8},
-            )
-            resp.raise_for_status()
-            fixtures = resp.json().get("response", [])
-            if not isinstance(fixtures, list):
-                return
+        fixtures = await self._api_call(
+            client, headers, "/fixtures/headtohead",
+            {"h2h": f"{team1_id}-{team2_id}", "last": 8},
+            "H2H",
+        )
+        if not fixtures or not isinstance(fixtures, list):
+            return
 
-            for fix in fixtures[:8]:
-                f = fix if "fixture" not in fix else fix["fixture"]
-                teams = fix.get("teams", {})
-                goals = fix.get("goals", {})
-                score = fix.get("score", {})
+        for fix in fixtures[:8]:
+            f = fix if "fixture" not in fix else fix["fixture"]
+            teams = fix.get("teams", {})
+            goals = fix.get("goals", {})
+            score = fix.get("score", {})
 
-                data.h2h.append(
-                    H2HRecord(
-                        date=f.get("date", "")[:10] if f.get("date") else "",
-                        competition=fix.get("league", {}).get("name", ""),
-                        score=f"{goals.get('home', 0)}-{goals.get('away', 0)}",
-                        domicile=teams.get("home", {}).get("name", ""),
-                        buts_domicile=goals.get("home", 0) or 0,
-                        buts_exterieur=goals.get("away", 0) or 0,
-                    )
+            data.h2h.append(
+                H2HRecord(
+                    date=f.get("date", "")[:10] if f.get("date") else "",
+                    competition=fix.get("league", {}).get("name", ""),
+                    score=f"{goals.get('home', 0)}-{goals.get('away', 0)}",
+                    domicile=teams.get("home", {}).get("name", ""),
+                    buts_domicile=goals.get("home", 0) or 0,
+                    buts_exterieur=goals.get("away", 0) or 0,
                 )
+            )
 
-            logger.info("API-Football: %d H2H récupérés", len(data.h2h))
-        except Exception as e:
-            logger.warning("API-Football: H2H erreur: %s", e)
+        logger.info("API-Football: %d H2H récupérés", len(data.h2h))
 
     async def _fetch_standings(
         self,
@@ -971,36 +990,29 @@ class APIFootballSource(DataSource):
         data: EnrichedMatchData,
     ) -> None:
         """Récupère le classement."""
-        try:
-            # Chercher l'ID de la compétition
-            resp = await client.get(
-                f"{self._base_url}/leagues", headers=headers, params={"search": competition}
-            )
-            resp.raise_for_status()
-            leagues = resp.json().get("response", [])
-            if not leagues:
-                return
+        # Chercher l'ID de la compétition
+        leagues = await self._api_call(
+            client, headers, "/leagues", {"search": competition}, "league search",
+        )
+        if not leagues:
+            return
 
-            league_id = leagues[0]["league"]["id"]
-            resp = await client.get(
-                f"{self._base_url}/standings",
-                headers=headers,
-                params={"league": league_id, "season": "2026"},
-            )
-            resp.raise_for_status()
-            standings = resp.json().get("response", [])
+        league_id = leagues[0]["league"]["id"]
+        standings = await self._api_call(
+            client, headers, "/standings",
+            {"league": league_id, "season": "2026"}, "standings",
+        )
+        if not standings:
+            return
 
-            for entry in standings:
-                for team_data in entry.get("league", {}).get("standings", [[]])[0]:
-                    team_name = team_data.get("team", {}).get("name", "")
-                    rank = team_data.get("rank", 0)
-                    if team_name.lower() in equipe_dom.lower():
-                        data.classement_domicile = rank
-                    elif team_name.lower() in equipe_ext.lower():
-                        data.classement_exterieur = rank
-
-        except Exception as e:
-            logger.warning("API-Football: classement erreur: %s", e)
+        for entry in standings:
+            for team_data in entry.get("league", {}).get("standings", [[]])[0]:
+                team_name = team_data.get("team", {}).get("name", "")
+                rank = team_data.get("rank", 0)
+                if team_name.lower() in equipe_dom.lower():
+                    data.classement_domicile = rank
+                elif team_name.lower() in equipe_ext.lower():
+                    data.classement_exterieur = rank
 
     async def _fallback_mock(
         self, equipe_domicile: str, equipe_exterieur: str, competition: str
