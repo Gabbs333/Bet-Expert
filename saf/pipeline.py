@@ -774,7 +774,7 @@ class SAFPipeline:
 
                 cote_reelle = self._map_web_odd(a, web_odds_1x2)
                 if not cote_reelle:
-                    cote_reelle = round(0.92 / max(proba, 0.05), 2)
+                    cote_reelle = max(1.05, round(0.92 / max(proba, 0.05), 2))
 
                 mri = self._get_mri(famille)
                 vol = self._get_volatility(famille)
