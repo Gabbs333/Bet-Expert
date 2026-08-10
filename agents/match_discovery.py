@@ -121,44 +121,44 @@ class MatchDiscoveryAgent:
         Utilise le fuseau horaire configuré (self.timezone) pour déterminer
         l'heure actuelle et comparer avec l'heure de coup d'envoi.
         """
-        from datetime import datetime
-        from zoneinfo import ZoneInfo
+        from datetime import datetime, timezone as dt_timezone, timedelta as dt_timedelta
 
-        try:
-            tz = ZoneInfo(self.timezone)
-        except Exception:
-            tz = ZoneInfo("UTC")
-
+        # Déterminer le décalage UTC pour le fuseau configuré
+        tz_offsets = {
+            "Africa/Douala": 1, "Africa/Lagos": 1, "Africa/Nairobi": 3,
+            "Africa/Abidjan": 0, "Europe/Paris": 2, "Europe/London": 1,
+            "UTC": 0,
+        }
+        offset_hours = tz_offsets.get(self.timezone, 0)
+        # Heure d'été : Paris = UTC+2 en été, UTC+1 en hiver
+        # Simplification : on utilise l'offset de base (été pour l'Europe)
+        tz = dt_timezone(dt_timedelta(hours=offset_hours))
         now = datetime.now(tz)
         active = []
 
         for m in matches:
             if not m.kickoff_time or not m.match_date:
-                # Pas d'heure → on garde (impossible de filtrer)
                 active.append(m)
                 continue
 
             try:
-                # Construire le datetime du coup d'envoi dans le fuseau configuré
                 ko_str = f"{m.match_date}T{m.kickoff_time}:00"
                 ko_dt = datetime.fromisoformat(ko_str)
-                # Si le kickoff n'a pas de timezone, on le localise
                 if ko_dt.tzinfo is None:
                     ko_dt = ko_dt.replace(tzinfo=tz)
 
-                # Garder si le match n'est pas encore commencé (marge de 5 min)
-                if ko_dt > now - timedelta(minutes=5):
+                if ko_dt > now - dt_timedelta(minutes=5):
                     active.append(m)
                 else:
                     logger.debug("Match passé filtré: %s vs %s (%s %s)",
                                m.home_team, m.away_team, m.match_date, m.kickoff_time)
             except (ValueError, TypeError) as e:
                 logger.debug("Erreur parsing date match: %s", e)
-                active.append(m)  # En cas d'erreur, on garde
+                active.append(m)
 
         filtered = len(matches) - len(active)
         if filtered:
-            logger.info("MatchDiscovery: %d matchs déjà passés filtrés (timezone=%s, now=%s)",
+            logger.info("MatchDiscovery: %d matchs déjà passés filtrés (tz=%s, now=%s)",
                        filtered, self.timezone, now.strftime("%H:%M"))
         return active
     
