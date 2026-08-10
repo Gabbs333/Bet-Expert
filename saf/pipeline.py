@@ -89,7 +89,7 @@ class SAFPipeline:
     }
 
     # Timeouts SAF v2.0 — augmentés pour ingestion complète des données
-    TIMEOUT_WEB_RESEARCH = 50       # Extraction via deepseek-chat (~10s) + Tavily (~8s)
+    TIMEOUT_WEB_RESEARCH = 70       # 8 requêtes × 12s + extraction riche (8K tokens)
     TIMEOUT_ENRICHMENT = 35         # APIs externes
     TIMEOUT_ANALYST_1X2 = 120       # Analyste avec données web riches
     TIMEOUT_ANALYST_MULTI = 300     # Multi-marchés avec 16 familles combinées
@@ -609,14 +609,27 @@ class SAFPipeline:
         if not h2h_existant and h2h_web:
             analyst_input["h2h"] = [{"resume": h2h_web}]
 
-        # 3. Stats avancées (depuis xG web)
+        # 3. Stats avancées (depuis xG web + stats enrichies)
         stats_existantes = analyst_input.get("stats_domicile_exterieur") or {}
         if not stats_existantes:
             xg_web = web.get("xg_web") or {}
-            if xg_web.get("domicile") or xg_web.get("exterieur"):
+            stats_web = web.get("stats_avancees_web") or {}
+            if xg_web.get("domicile") or xg_web.get("exterieur") or stats_web:
                 analyst_input["stats_domicile_exterieur"] = {
-                    "domicile": {"xG": xg_web.get("domicile", 0), "xGA": 0},
-                    "exterieur": {"xG": xg_web.get("exterieur", 0), "xGA": 0},
+                    "domicile": {
+                        "xG": xg_web.get("domicile", 0),
+                        "xGA": 0,
+                        "buts_moyens": stats_web.get("buts_moyens_domicile", 0),
+                        "possession_pct": stats_web.get("possession_domicile_pct", 0),
+                    },
+                    "exterieur": {
+                        "xG": xg_web.get("exterieur", 0),
+                        "xGA": 0,
+                        "buts_moyens": stats_web.get("buts_moyens_exterieur", 0),
+                    },
+                    "over_15_pct": stats_web.get("over_15_pct", 0),
+                    "over_25_pct": stats_web.get("over_25_pct", 0),
+                    "btts_pct": stats_web.get("btts_pct", 0),
                 }
 
     def _get_mri(self, famille: str) -> int:

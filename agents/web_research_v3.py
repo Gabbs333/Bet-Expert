@@ -43,6 +43,14 @@ class WebResearchResultV3:
     recent_form_home: str = ""
     recent_form_away: str = ""
 
+    # Stats avancées
+    goals_home_avg: float = 0.0
+    goals_away_avg: float = 0.0
+    over_15_pct: float = 0.0
+    over_25_pct: float = 0.0
+    btts_pct: float = 0.0
+    possession_home_pct: float = 0.0
+
     injuries_home: list[str] = field(default_factory=list)
     injuries_away: list[str] = field(default_factory=list)
     h2h_summary: str = ""
@@ -204,15 +212,34 @@ class WebResearchAgentV3:
         return result
 
     def _build_search_queries(self, dom: str, ext: str, comp: str) -> list[str]:
-        """Construit les requêtes de recherche ciblées."""
+        """Construit des requêtes CIBLÉES pour chaque type de donnée.
+
+        Stratégie : chercher directement sur les sites de stats connus
+        (Soccerway, Flashscore, FBref, Understat) plutôt que des sites
+        de paris génériques.
+        """
+        league = comp or ""
         return [
-            f"{dom} {ext} odds 1X2 betting tips prediction",
-            f"{dom} {ext} head to head H2H statistics",
-            f"{dom} recent form last 5 matches results 2026",
-            f"{ext} recent form last 5 matches results 2026", 
-            f"{dom} {ext} injuries lineup news",
-            f"{dom} {ext} xG expected goals stats",
-            f"{dom} {ext} match preview analysis {comp}",
+            # 1. Cotes 1X2 — comparateur de bookmakers
+            f"{dom} {ext} betting odds 1X2 {league}",
+            # 2. xG et stats avancées
+            f"{dom} {ext} xG expected goals statistics {league}",
+            # 3. Forme récente domicile
+            f"{dom} last 5 matches results form {league} 2026",
+            # 4. Forme récente extérieur
+            f"{ext} last 5 matches results form {league} 2026",
+            # 5. H2H confrontations directes
+            f"{dom} vs {ext} head to head H2H history results",
+            # 6. Blessures et compos
+            f"{dom} {ext} injuries squad lineup news 2026",
+            # 7. Contexte — enjeu, classement
+            f"{dom} {ext} match preview standings context {league}",
+            # 8. Stats spécifiques — Soccerway/Flashscore
+            f"site:soccerway.com {dom} {ext} statistics",
+            # 9. Stats FBref
+            f"site:fbref.com {dom} {ext} match stats",
+            # 10. Pronostics et analyse
+            f"{dom} {ext} prediction analysis expert {league}",
         ]
 
     # ==================================================================
@@ -224,11 +251,11 @@ class WebResearchAgentV3:
         for api_name in self.AVAILABLE_APIS:
             try:
                 if api_name == "tavily":
-                    snippets = await self._search_tavily(queries[:4])
+                    snippets = await self._search_tavily(queries)  # Toutes les requêtes
                 elif api_name == "brave":
-                    snippets = await self._search_brave(queries[:4])
+                    snippets = await self._search_brave(queries)
                 elif api_name == "serper":
-                    snippets = await self._search_serper(queries[:4])
+                    snippets = await self._search_serper(queries)
                 else:
                     continue
 
@@ -241,7 +268,7 @@ class WebResearchAgentV3:
         return [], "none"
 
     async def _search_tavily(self, queries: list[str]) -> list[str]:
-        """Recherche via Tavily API (https://tavily.com)."""
+        """Recherche via Tavily API — mode AVANCÉ, contenu complet."""
         import aiohttp
         
         api_key = os.getenv("TAVILY_API_KEY")
@@ -249,27 +276,41 @@ class WebResearchAgentV3:
             return []
 
         all_results = []
+        seen_urls = set()
         async with aiohttp.ClientSession() as session:
-            for query in queries[:3]:
+            for query in queries[:8]:  # Jusqu'à 8 requêtes (au lieu de 3)
                 try:
                     async with session.post(
                         "https://api.tavily.com/search",
                         json={
                             "api_key": api_key,
                             "query": query,
-                            "search_depth": "basic",
-                            "max_results": 5,
-                            "include_answer": False,
+                            "search_depth": "advanced",  # Deep search
+                            "max_results": 8,  # Plus de résultats
+                            "include_answer": True,  # Inclure le résumé Tavily
+                            "include_raw_content": False,
                         },
-                        timeout=aiohttp.ClientTimeout(total=8),
+                        timeout=aiohttp.ClientTimeout(total=12),
                     ) as resp:
                         if resp.status == 200:
                             data = await resp.json()
-                            for r in data.get("results", [])[:5]:
+                            # Résumé Tavily (synthèse intelligente)
+                            answer = data.get("answer", "")
+                            if answer and len(answer) > 50:
+                                all_results.append(f"[TAVILY SUMMARY]: {answer[:800]}")
+                            # Résultats individuels
+                            for r in data.get("results", []):
+                                url = r.get("url", "")
+                                if url in seen_urls:
+                                    continue
+                                seen_urls.add(url)
                                 content = r.get("content", "")
                                 title = r.get("title", "")
-                                if content:
-                                    all_results.append(f"[{title[:60]}]: {content[:300]}")
+                                if content and len(content) > 30:
+                                    # Contenu COMPLET (pas tronqué à 300 chars!)
+                                    all_results.append(
+                                        f"[{title[:80]} | {url[:60]}]: {content[:1000]}"
+                                    )
                 except Exception:
                     pass
         return all_results
@@ -420,18 +461,18 @@ Réponds en JSON avec: analyse_domicile, analyse_exterieur, h2h, contexte, confi
     async def _extract_and_analyze(
         self, dom: str, ext: str, comp: str, snippets: list[str]
     ) -> dict:
-        """Extrait les données ET l'analyse qualitative en UN SEUL appel LLM."""
-        snippets_text = "\n\n".join(snippets[:20])[:10000]
+        """Extrait les données ET l'analyse qualitative avec données riches."""
+        # Utiliser PLUS de snippets (jusqu'à 30 au lieu de 20)
+        snippets_text = "\n\n".join(snippets[:30])[:18000]
 
         prompt = f"""Match: {dom} vs {ext} ({comp})
 
-## RÉSULTATS DE RECHERCHE WEB
+## RÉSULTATS DE RECHERCHE WEB ({len(snippets[:30])} sources)
 {snippets_text}
 
-## TÂCHE
-Extrais les données structurées ET analyse le match.
+## TÂCHE — Extraction COMPLÈTE
 
-Réponds en JSON:
+Réponds en JSON avec TOUS les champs. Plus tu es précis, mieux c'est.
 {{
   "odds_1x2": {{"1": 1.85, "X": 3.40, "2": 4.20}},
   "odds_over_under": [{{"line": 1.5, "over": 1.30, "under": 3.20}}, {{"line": 2.5, "over": 1.75, "under": 1.95}}],
@@ -440,32 +481,43 @@ Réponds en JSON:
   "form_away": "D-V-N-V-D",
   "xg_home": 1.55,
   "xg_away": 1.43,
-  "injuries_home": ["Joueur1 (blessure)"],
-  "injuries_away": [],
-  "h2h": "Historique des confrontations",
-  "classement_home": "4e / 22 matchs",
-  "classement_away": "18e / 22 matchs",
-  "contexte": "Contexte, enjeu, phase de saison",
-  "analyse_domicile": "Analyse: style de jeu, forces, faiblesses en 2 phrases",
-  "analyse_exterieur": "Analyse: style de jeu, forces, faiblesses en 2 phrases",
-  "dynamique_match": "Comment le match devrait se dérouler",
+  "goals_home_avg": 1.8,
+  "goals_away_avg": 1.1,
+  "over_15_pct": 75,
+  "over_25_pct": 52,
+  "btts_pct": 48,
+  "possession_home_pct": 55,
+  "injuries_home": ["Joueur1 (blessure, date retour)"],
+  "injuries_away": ["Joueur2 (suspendu)"],
+  "h2h": "Sur 10 derniers matchs: 4V domicile, 3N, 3V extérieur. Dernier: 2-1.",
+  "h2h_detail": ["2025-03-15: Dom 2-1 Ext", "2024-11-02: Ext 1-0 Dom"],
+  "classement_home": "2e / 20 équipes",
+  "classement_away": "16e / 20 équipes",
+  "contexte": "Enjeu, phase de saison, motivations",
+  "analyse_domicile": "Style de jeu, forces, faiblesses, dynamique en 2-3 phrases",
+  "analyse_exterieur": "Style de jeu, forces, faiblesses, dynamique en 2-3 phrases",
+  "dynamique_match": "Comment le match devrait se dérouler — pressing, possession, rythme",
+  "meteo": "Conditions météo si pertinentes (pluie, vent, chaleur)",
   "confiance_donnees": "eleve|moyen|faible"
 }}
 
-## RÈGLES
-- Extrais UNIQUEMENT les données trouvées. Pas d'invention.
-- odds_over_under: liste des lignes avec over/under. Cherche 0.5, 1.5, 2.5, 3.5.
-- odds_btts: yes/no pour Both Teams To Score.
-- Forme: V=Victoire, N=Nul, D=Défaite.
-- Blessures: chaque joueur avec la raison.
-- Si absent: 0, "", [].
-- Sois RAPIDE et CONCIS."""
+## RÈGLES D'EXTRACTION
+- CHERCHE ACTIVEMENT dans les snippets. Beaucoup de données sont présentes.
+- odds: cherche les cotes chez les bookmakers (Bet365, 1xBet, Betway, etc.)
+- xG: cherche les expected goals (xG, xGA) — sites comme understat, fbref, xgscore
+- Forme: V=Victoire, N=Nul, D=Défaite. Donne les 5 derniers si possible.
+- Blessures: liste les joueurs absents avec la raison ET la date de retour si dispo.
+- H2H: donne un résumé + quelques résultats détaillés.
+- Stats: buts moyens, % over 1.5/2.5, BTTS%, possession si trouvés.
+- Contexte: enjeu (titre, maintien, qualification), phase de saison.
+- Si une donnée est ABSENTE des snippets: mets 0, "", ou [] — N'INVENTE PAS.
+- Sois EXHAUSTIF. Mieux vaut un champ vide qu'une hallucination."""
 
         try:
             response = await self._provider.generate_text(
-                system_prompt="Expert football: extrais les données ET analyse le match. Concis, factuel, un seul JSON.",
+                system_prompt="Expert football data analyst: extrais TOUTES les données disponibles. Exhaustif, factuel. N'invente rien.",
                 user_message=prompt,
-                max_tokens=4096,
+                max_tokens=8192,  # Plus de place pour extraction riche
                 temperature=0.1,
             )
             content = response.content.strip()
@@ -489,6 +541,12 @@ Réponds en JSON:
         result.recent_form_away = data.get("form_away", "")
         result.xg_home = float(data.get("xg_home", 0) or data.get("xg_home_recent", 0) or 0)
         result.xg_away = float(data.get("xg_away", 0) or data.get("xg_away_recent", 0) or 0)
+        result.goals_home_avg = float(data.get("goals_home_avg", 0) or 0)
+        result.goals_away_avg = float(data.get("goals_away_avg", 0) or 0)
+        result.over_15_pct = float(data.get("over_15_pct", 0) or 0)
+        result.over_25_pct = float(data.get("over_25_pct", 0) or 0)
+        result.btts_pct = float(data.get("btts_pct", 0) or 0)
+        result.possession_home_pct = float(data.get("possession_home_pct", 0) or 0)
         result.injuries_home = data.get("injuries_home", [])
         result.injuries_away = data.get("injuries_away", [])
         result.h2h_summary = data.get("h2h", "")
@@ -586,6 +644,23 @@ Analyse ce match en 2-3 phrases par aspect. Format JSON:
                 "domicile": result.xg_home,
                 "exterieur": result.xg_away,
             }
+
+        # --- Stats avancées ---
+        stats_web = {}
+        if result.goals_home_avg:
+            stats_web["buts_moyens_domicile"] = result.goals_home_avg
+        if result.goals_away_avg:
+            stats_web["buts_moyens_exterieur"] = result.goals_away_avg
+        if result.over_15_pct:
+            stats_web["over_15_pct"] = result.over_15_pct
+        if result.over_25_pct:
+            stats_web["over_25_pct"] = result.over_25_pct
+        if result.btts_pct:
+            stats_web["btts_pct"] = result.btts_pct
+        if result.possession_home_pct:
+            stats_web["possession_domicile_pct"] = result.possession_home_pct
+        if stats_web:
+            ctx["stats_avancees_web"] = stats_web
 
         # --- Blessures / Lineups (section 2.0c + 2.2) ---
         if result.injuries_home or result.injuries_away:
