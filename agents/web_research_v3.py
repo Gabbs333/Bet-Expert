@@ -519,6 +519,7 @@ Réponds en JSON avec TOUS les champs. Plus tu es précis, mieux c'est.
                 user_message=prompt,
                 max_tokens=8192,  # Plus de place pour extraction riche
                 temperature=0.1,
+                model="deepseek-chat",  # deepseek-chat > flash pour extraction JSON
             )
             content = response.content.strip()
             if content.startswith("```"):
@@ -529,7 +530,7 @@ Réponds en JSON avec TOUS les champs. Plus tu es précis, mieux c'est.
                     content = match.group(0)
             return json.loads(content)
         except Exception as e:
-            logger.debug("Extract+Analyze failed: %s", str(e)[:80])
+            logger.warning("Extract+Analyze failed: %s", str(e)[:120])
             return {}
 
     def _apply_extracted(self, result: WebResearchResultV3, data: dict) -> None:
