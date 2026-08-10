@@ -19,6 +19,7 @@ import shutil
 import sys
 import tempfile
 import uuid
+from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
 
@@ -409,6 +410,153 @@ async def extract_from_images(files: List[UploadFile] = File(...)):
         logger.exception("Erreur extraction")
         raise HTTPException(status_code=500, detail=str(e))
 
+    finally:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+
+
+# =============================================================================
+# Endpoint fusionné : Capture → SAF Pipeline (sans découverte API)
+# =============================================================================
+
+class SAFExtractRequest(BaseModel):
+    """Requête pour lancer le pipeline SAF depuis des captures."""
+    risk_profile: str = "equilibre"
+    target_odds_enabled: bool = False
+    target_odds_value: float = 5.0
+    date_preset: str = "today"
+
+
+@app.post("/api/saf-extract")
+async def saf_from_captures(
+    files: List[UploadFile] = File(...),
+    risk_profile: str = Query("equilibre"),
+    target_odds_enabled: bool = Query(False),
+    target_odds_value: float = Query(5.0),
+):
+    """Pipeline SAF complet depuis captures d'écran.
+
+    1. Extraction des matchs (équipes, compétition, coup d'envoi)
+    2. Injection directe dans le pipeline SAF (sans découverte API)
+    3. Retourne analyses + coupons
+    """
+    if not files:
+        raise HTTPException(status_code=400, detail="Aucun fichier fourni")
+
+    temp_dir = tempfile.mkdtemp(prefix="betexpert_saf_")
+    saved_paths: List[str] = []
+
+    try:
+        # ── Étape 1: Sauvegarder les fichiers ──
+        for f in files:
+            if not f.filename:
+                continue
+            ext = Path(f.filename).suffix or ".png"
+            safe_name = f"{uuid.uuid4().hex}{ext}"
+            dest = os.path.join(temp_dir, safe_name)
+            with open(dest, "wb") as buffer:
+                shutil.copyfileobj(f.file, buffer)
+            saved_paths.append(dest)
+            logger.info("SAF-Extract: fichier sauvegardé %s", f.filename)
+
+        if not saved_paths:
+            raise HTTPException(status_code=400, detail="Aucun fichier valide")
+
+        # ── Étape 2: Extraction des matchs ──
+        logger.info("SAF-Extract: lancement extraction sur %d fichiers...", len(saved_paths))
+        orch = _get_orchestrator()
+        result = await orch.process_captures(
+            saved_paths, cycle_id="saf-extract", extract_only=True
+        )
+
+        # Dédupliquer les matchs (un match peut avoir plusieurs marchés)
+        matches_map: dict[str, dict] = {}
+        for match in result.matches:
+            dom = (match.equipe_domicile_brut or "").strip()
+            ext = (match.equipe_exterieur_brut or "").strip()
+            if not dom or not ext:
+                continue
+            key = f"{dom.lower()}|{ext.lower()}"
+            if key not in matches_map:
+                matches_map[key] = {
+                    "equipe_domicile": dom,
+                    "equipe_exterieur": ext,
+                    "competition": match.competition_brut or "Non visible",
+                    "date": match.coup_envoi[:10] if match.coup_envoi and len(match.coup_envoi) >= 10 else datetime.now().strftime("%Y-%m-%d"),
+                    "coup_envoi": match.coup_envoi[11:16] if match.coup_envoi and len(match.coup_envoi) >= 16 else match.coup_envoi or "00:00",
+                    "source": "capture",
+                }
+
+        if not matches_map:
+            raise HTTPException(status_code=400, detail="Aucun match détecté dans les captures")
+
+        unique_matches = list(matches_map.values())
+        logger.info("SAF-Extract: %d matchs uniques extraits", len(unique_matches))
+        for m in unique_matches:
+            logger.info("  %s vs %s | %s | %s",
+                       m["equipe_domicile"], m["equipe_exterieur"],
+                       m["competition"], m["coup_envoi"])
+
+        # ── Étape 3: Pipeline SAF ──
+        from saf.pipeline import SAFPipeline
+        pipeline = SAFPipeline(orch)
+
+        saf_result = await pipeline.run(
+            risk_profile=risk_profile,
+            max_matches=min(len(unique_matches), 10),
+            target_odds_enabled=target_odds_enabled,
+            target_odds_value=target_odds_value,
+            pre_discovered=unique_matches,
+            date_preset="today",
+        )
+
+        # ── Étape 4: Formater la réponse ──
+        coupons = []
+        for c in (saf_result.coupons or []):
+            coupons.append(CouponResponse(
+                profil=c.profil_risque if hasattr(c, 'profil_risque') else "equilibre",
+                cote_combinee=c.cote_combinee if hasattr(c, 'cote_combinee') else 1.0,
+                probabilite_combinee=c.probabilite_combinee if hasattr(c, 'probabilite_combinee') else 0.5,
+                value_coupon=c.value_coupon if hasattr(c, 'value_coupon') else 0.0,
+                nb_selections=len(c.selections) if hasattr(c, 'selections') else 0,
+                avertissement_proba=getattr(c, 'avertissement_proba', False),
+                message_avertissement=getattr(c, 'message_avertissement', "") or "",
+                selections=[CouponSelection(
+                    match=s.match_id if hasattr(s, 'match_id') else "?",
+                    marche=s.marche if hasattr(s, 'marche') else "?",
+                    selection=s.selection if hasattr(s, 'selection') else "?",
+                    cible=getattr(s, 'cible', None),
+                    cote=s.cote if hasattr(s, 'cote') else 1.0,
+                ) for s in (c.selections if hasattr(c, 'selections') else [])]
+            ))
+
+        analyses_saf = []
+        for s in (saf_result.saf_scores or []):
+            analyses_saf.append({
+                "match": s.get("match", ""),
+                "saf_score": s.get("saf_score", 0),
+                "saf_decision": s.get("saf_decision", "?"),
+                "csi": s.get("csi", 0),
+                "csi_clarity": s.get("csi_clarity", 0),
+                "csi_qualification": s.get("csi_qualification", "?"),
+                "data_quality": s.get("data_quality", 0),
+                "sci": s.get("sci", 0),
+            })
+
+        return {
+            "status": "ok",
+            "phase": "complete",
+            "matchs_decouverts": len(unique_matches),
+            "matchs_analyses": len(analyses_saf),
+            "saf_scores": analyses_saf,
+            "coupons": coupons,
+            "stats": saf_result.stats,
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception("Erreur SAF-Extract")
+        raise HTTPException(status_code=500, detail=str(e))
     finally:
         shutil.rmtree(temp_dir, ignore_errors=True)
 
