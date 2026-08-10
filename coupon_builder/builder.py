@@ -611,16 +611,15 @@ class CouponBuilderLLM:
         input_data = self._build_llm_input(opportunities, analyses_par_match, comp_map)
         logger.info("CouponBuilderLLM : %d opportunités", len(opportunities))
 
-        # 2. Appeler le LLM
+        # 2. Appeler le LLM — deepseek-v4-flash (rapide, 384K output, JSON natif)
         coupons_llm: list[CouponProposal] = []
         try:
             response = await self._provider.generate_text(
                 system_prompt=COUPON_BUILDER_SYSTEM_PROMPT,
                 user_message=json.dumps(input_data, ensure_ascii=False, indent=2),
-                max_tokens=24576,
+                max_tokens=32768,
                 temperature=0.3,
-                model="deepseek-v4-pro",
-                reasoning_effort="high",
+                model="deepseek-v4-flash",
             )
             coupons_llm = self._parse_llm_response(response.content, opportunities, comp_map)
         except Exception as e:
