@@ -466,7 +466,7 @@ Réponds en JSON avec CES DEUX SECTIONS:
                 user_message=prompt,
                 max_tokens=3072,
                 temperature=0.1,
-                model="deepseek-v4-pro",
+                model="deepseek-chat",  # Pas besoin de v4-pro pour l'extraction
             )
             content = response.content.strip()
             if content.startswith("```"):

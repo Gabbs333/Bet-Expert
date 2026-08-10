@@ -533,12 +533,12 @@ class CouponBuilderLLM:
                 "min_selections": 1,
             },
             "equilibre": {
-                "cote_max": 25.0,
-                "cote_min_par_selection": 1.10,
-                "cote_max_par_selection": 5.00,
-                "confiance_requise": ["moyen", "eleve"],
-                "value_min": 0.02,
-                "max_selections": 4,
+                "cote_max": 30.0,
+                "cote_min_par_selection": 1.08,
+                "cote_max_par_selection": 6.00,
+                "confiance_requise": ["faible", "moyen", "eleve"],
+                "value_min": -0.05,
+                "max_selections": 5,
                 "min_selections": 2,
             },
             "audacieux": {
@@ -647,7 +647,7 @@ class CouponBuilderLLM:
         for c in valid_coupons:
             det = det_by_profil.get(c.profil_risque)
             if det and len(det.selections) > 0:
-                if c.cote_combinee > det.cote_combinee * 3 and c.cote_combinee > 10:
+                if c.cote_combinee > det.cote_combinee * 5 and c.cote_combinee > 15:
                     logger.warning("Coupon %s: cote IA %.2f aberrante vs det %.2f → fallback det",
                                    c.profil_risque, c.cote_combinee, det.cote_combinee)
                     final_coupons.append(det)
@@ -672,8 +672,8 @@ class CouponBuilderLLM:
             ))
             logger.info("Coupons triés: value d'abord, cote cible %.2f en tiebreaker", target)
         
-        if len(final_coupons) < 2 and det_coupons:
-            logger.warning("Peu de coupons IA valides → fallback complet déterministe")
+        if len(final_coupons) < 1 and det_coupons:
+            logger.warning("Aucun coupon IA valide → fallback complet déterministe")
             return det_coupons
         
         logger.info("CouponBuilderLLM : %d coupons (IA=%d, det=%d, final=%d)",

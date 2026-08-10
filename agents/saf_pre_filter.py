@@ -62,36 +62,83 @@ def _safe_competition_type(raw: str) -> CompetitionType:
         return CompetitionType.OTHER
 
 
-# Prompt combiné : UN seul appel LLM pour les 3 scores
-COMBINED_PRE_FILTER_PROMPT = """Tu es un analyste SAF (Sportsbet Analytics Framework).
-Pour ce match, calcule les TROIS scores suivants en UNE SEULE réponse JSON.
+# Prompt combiné : UN seul appel LLM pour QS complet (SAF v2.0 §6, 8 dimensions)
+COMBINED_PRE_FILTER_PROMPT = """Tu es un analyste QS (Qualification Score) du SAF v2.0.
+Pour ce match, calcule TOUS les scores de présélection en UNE SEULE réponse JSON.
 
-## 1. RED FLAGS
-Catégories : rotation (1-8), motivation (1-9), météo (1-7), composition (1-9), calendrier (1-7).
+Le QS évalue si ce match MÉRITE une analyse SAF approfondie (pas s'il est bon à parier).
+
+## DIMENSIONS DU QS (SAF v2.0 §6)
+
+### A. QUALITÉ DU RAPPORT DE FORCES (/20)
+- Différence de niveau entre les équipes (classement, qualité intrinsèque)
+- Profondeur d'effectif
+- Capacité offensive (buts marqués, occasions créées)
+- Solidité défensive (buts encaissés, clean sheets)
+
+### B. FORME RÉCENTE (/15)
+- Résultats récents (V/N/D) — pas juste la série brute, mais la DYNAMIQUE
+- Buts marqués et encaissés sur les 5-8 derniers matchs
+- Qualité des adversaires récents (une série de victoires contre des faibles ≠ domination)
+- Distinction domicile vs extérieur dans la forme
+
+### C. DOMICILE / EXTÉRIEUR (/10)
+- Performance à domicile de l'équipe A
+- Performance à l'extérieur de l'équipe B
+- Avantage du terrain, voyage, environnement
+- Une erreur domicile/extérieur invalide potentiellement toute l'analyse
+
+### D. CONTEXTE DE COMPÉTITION (/15)
+- Championnat régulier > coupe > amical
+- Phase de la saison (début/milieu/fin)
+- Rotations potentielles, calendrier surchargé
+- Format particulier (aller/retour, prolongation possible)
+
+### E. MOTIVATION (/10)
+- Enjeu classement, qualification, maintien, titre
+- Derby, revanche
+- Calendrier futur (match plus important à venir?)
+- Nécessité de gagner ou possibilité de gérer
+
+### F. MARCHÉ (/10)
+- Le favori du marché est-il cohérent avec les stats?
+- Écart des cotes entre 1X2
+- Évolution récente des cotes
+- Anomalie éventuelle (cote qui s'effondre ou explose)
+
+### G. PROFIL BUTS (/10)
+- Buts marqués/encaissés moyens
+- xG, xGA si disponibles
+- BTTS fréquence
+- Over/Under 2.5 fréquence
+- Distribution des scores (beaucoup de 1-0 ou de 3-2?)
+
+### H. VARIANCE (/10)
+- Un match peut avoir un favori clair mais rester très volatil
+- Facteurs de variance : coupe, rotations, équipes proches, derby, contexte inhabituel
+- Plus les scénarios sont dispersés, plus la variance est élevée
+
+### RED FLAGS
+Catégories : rotation (1-8), motivation (1-9), météo (1-7), composition (1-9), calendrier (1-7), marché (1-7).
 - Sévérité ≥ 9 → exclusion automatique
 - 3+ flags ≥ 7 → exclusion automatique
 
-## 2. CONTEXT SCORE (/100)
-- Nature compétition : championnat=25, coupe=12, finale=8, amical=3
-- Enjeu : titre/maintien=20, Europe=16, sans enjeu=4
-- Motivation : les deux veulent gagner=20, une seule=12, aucune=4
-- Calendrier : repos 5j+=15, 2e match/4j=7, 3e/7j=3
-- Rotation : aucune=10, légère=6, probable=2
-- Conditions : normales=10, défavorables=5, dégradées=4
-
-## 3. VSI — Variance Screening Index (/100, BAS = meilleur)
-- Score variance : faible=5, moyen=15, élevé=25
-- Market volatility : stable=5, léger=12, fort=20
-- Lineup uncertainty : connue=5, 1-2 incertains=10, 3+=18
-- Scenario dispersion : 1-2=3, 3-4=8, 5+=13
-- External factors : aucun=2, météo incertaine=5, extrême=8
-
 ## FORMAT JSON STRICT (pas de markdown) :
 {
+  "rapport_forces": {"score": 14, "detail": "écart de niveau modéré, domicile mieux classé"},
+  "forme_recente": {"score": 10, "domicile": "V-V-N-D-V", "exterieur": "D-N-V-D-D", "detail": "domicile en forme, extérieur en crise"},
+  "domicile_exterieur": {"score": 8, "detail": "fort avantage domicile, long déplacement pour extérieur"},
+  "contexte_competition": {"score": 12, "type": "championnat", "detail": "milieu de saison, enjeu modéré"},
+  "motivation": {"score": 7, "detail": "les deux équipes jouent le milieu de tableau"},
+  "marche": {"score": 6, "favori": "domicile", "ecart_cotes": "moyen", "detail": "cotes cohérentes avec le rapport de forces"},
+  "profil_buts": {"score": 7, "buts_moyens": 2.3, "btts_pct": 55, "over25_pct": 48, "detail": "match plutôt ouvert"},
+  "variance": {"score": 5, "niveau": "faible", "detail": "championnat régulier, peu de facteurs de variance"},
   "red_flags": {"flags": [], "total_severity": 0, "automatic_exclusion": false},
-  "context": {"competition_type_score": 25, "stakes_score": 16, "motivation_score": 20, "calendar_score": 12, "rotation_score": 8, "special_conditions_score": 10, "total_raw": 91, "competition_type": "championnat", "weather_impact": ""},
-  "vsi": {"score_variance": 10, "market_volatility": 8, "lineup_uncertainty": 6, "scenario_dispersion": 5, "external_factors": 3, "total": 32, "is_low_variance": false, "is_high_variance": false}
-}"""
+  "qs_total": 69,
+  "verdict": "À ANALYSER"
+}
+
+Seuils QS : ≥70 = PRIORITAIRE, 60-69 = À ANALYSER, 50-59 = SURVEILLANCE, <50 = NO GO"""
 
 
 class SAFPreFilterAgent:
@@ -124,7 +171,7 @@ class SAFPreFilterAgent:
         return candidates
     
     async def _filter_single(self, match: dict) -> SAFMatchCandidate | None:
-        """Filtre un match en un seul appel LLM."""
+        """Filtre un match avec le QS complet (8 dimensions SAF v2.0)."""
         dom = match.get("equipe_domicile", "")
         ext = match.get("equipe_exterieur", "")
         comp = match.get("competition", "")
@@ -139,20 +186,20 @@ class SAFPreFilterAgent:
                 self._provider.generate_text(
                     system_prompt=COMBINED_PRE_FILTER_PROMPT,
                     user_message=f"Match : {dom} vs {ext}\nCompétition : {comp}",
-                    max_tokens=1024,
+                    max_tokens=1536,
                     temperature=0.0,
                     model="deepseek-chat",
                 ),
-                timeout=20.0,
+                timeout=25.0,
             )
             
             content = response.content.strip()
             if content.startswith("```"):
                 content = content.split("\n", 1)[-1].rsplit("```", 1)[0]
             if not content.startswith("{"):
-                match = re.search(r'\{.*\}', content, re.DOTALL)
-                if match:
-                    content = match.group(0)
+                match_re = re.search(r'\{.*\}', content, re.DOTALL)
+                if match_re:
+                    content = match_re.group(0)
             
             data = json.loads(content)
             
@@ -174,39 +221,43 @@ class SAFPreFilterAgent:
                 logger.info("  EXCLU (Red Flag): %s", match_name)
                 return None
             
-            # Context Score
-            ctx = data.get("context", {})
-            raw_total = ctx.get("total_raw", 50)
-            if raw_total < 40:
-                logger.info("  EXCLU (Context=%.0f): %s", raw_total, match_name)
+            # QS Total (8 dimensions)
+            qs_total = data.get("qs_total", 50)
+            verdict = data.get("verdict", "?")
+            
+            if qs_total < 50:
+                logger.info("  EXCLU (QS=%.0f): %s", qs_total, match_name)
                 return None
             
+            # Construire le Context Score à partir du QS
+            ctx_data = data.get("contexte_competition", {})
+            comp_type_raw = ctx_data.get("type", "autre")
             context = ContextScore(
-                competition_type_score=ctx.get("competition_type_score", 0),
-                stakes_score=ctx.get("stakes_score", 0),
-                motivation_score=ctx.get("motivation_score", 0),
-                calendar_score=ctx.get("calendar_score", 0),
-                rotation_score=ctx.get("rotation_score", 0),
-                special_conditions_score=ctx.get("special_conditions_score", 0),
-                total=raw_total * 0.2,
-                raw_total=raw_total,
-                competition_type=_safe_competition_type(ctx.get("competition_type", "autre")),
+                competition_type_score=ctx_data.get("score", 12),
+                stakes_score=data.get("motivation", {}).get("score", 10),
+                motivation_score=data.get("motivation", {}).get("score", 10),
+                calendar_score=8,
+                rotation_score=8,
+                special_conditions_score=8,
+                total=ctx_data.get("score", 12) * 0.2,
+                raw_total=qs_total,
+                competition_type=_safe_competition_type(comp_type_raw),
                 competition_name=comp,
-                weather_impact=ctx.get("weather_impact", ""),
+                weather_impact="",
             )
             
-            # VSI
-            vsi_data = data.get("vsi", {})
-            vsi_total = vsi_data.get("total", 50)
+            # VSI depuis la dimension variance du QS
+            var_data = data.get("variance", {})
+            vsi_total = var_data.get("score", 5) * 10  # /10 → /100
             vsi = VarianceScreeningIndex(
-                score_variance=vsi_data.get("score_variance", 0),
-                market_volatility=vsi_data.get("market_volatility", 0),
-                lineup_uncertainty=vsi_data.get("lineup_uncertainty", 0),
-                scenario_dispersion=vsi_data.get("scenario_dispersion", 0),
-                external_factors=vsi_data.get("external_factors", 0),
+                score_variance=vsi_total * 0.3,
+                market_volatility=vsi_total * 0.2,
+                lineup_uncertainty=vsi_total * 0.15,
+                scenario_dispersion=vsi_total * 0.2,
+                external_factors=vsi_total * 0.15,
                 total=vsi_total,
-                is_low_variance=vsi_data.get("is_low_variance", vsi_total < 30),
-                is_high_variance=vsi_data.get("is_high_variance", vsi_total > 70),
+                is_low_variance=vsi_total < 30,
+                is_high_variance=vsi_total > 70,
             )
             
             if vsi.is_high_variance:
@@ -221,9 +272,21 @@ class SAFPreFilterAgent:
             candidate.context_score = context
             candidate.vsi = vsi
             candidate.passed_pre_filter = True
+            # Stocker les scores QS détaillés pour usage ultérieur
+            candidate._qs_detail = {
+                "rapport_forces": data.get("rapport_forces", {}).get("score", 8),
+                "forme_recente": data.get("forme_recente", {}).get("score", 8),
+                "domicile_exterieur": data.get("domicile_exterieur", {}).get("score", 5),
+                "contexte_competition": ctx_data.get("score", 10),
+                "motivation": data.get("motivation", {}).get("score", 5),
+                "marche": data.get("marche", {}).get("score", 5),
+                "profil_buts": data.get("profil_buts", {}).get("score", 5),
+                "variance": var_data.get("score", 5),
+                "total": qs_total,
+                "verdict": verdict,
+            }
             
-            logger.info("  ✓ %s | Context=%.0f VSI=%.0f RF=%d",
-                       match_name, raw_total, vsi_total, len(flags))
+            logger.info("  ✓ %s | QS=%.0f (%s)", match_name, qs_total, verdict)
             return candidate
             
         except asyncio.TimeoutError:

@@ -49,163 +49,139 @@ class SAFScoreCalculator:
     def __init__(self, llm_provider):
         self._provider = llm_provider
     
-    # Pondérations des 8 piliers (Chapitre 12)
+    # Pondérations CSI SAF v2.0 (Section 29) — 12 facteurs
+    # Remplace les 8 piliers originaux par la grille CSI v2.0
     PILLAR_WEIGHTS = {
-        "context": 20,
-        "form": 15,
-        "advanced_stats": 15,
-        "squad": 10,
-        "home_away": 10,
-        "h2h": 5,
-        "value_market": 15,
-        "risk_factor": 10,
+        "rapport_forces": 15,
+        "forme": 10,
+        "domicile_exterieur": 10,
+        "contexte": 10,
+        "marche_consensus": 10,
+        "scenarios_faibles": 10,
+        "marches_prudents": 10,
+        "variance": 5,
+        "motivation": 5,
+        "qualite_donnees": 5,
+        "coherence_tactique": 5,
+        "red_flags": 5,
     }
     
     async def compute_full(
         self,
         match_data: dict,
-        candidate: Any,  # SAFMatchCandidate
+        candidate: Any,
         analyst_1x2: dict | None = None,
         analyst_multi: list[dict] | None = None,
     ) -> tuple[SAFScore, SAFConfidenceIndex, DataQualityScore]:
-        """Calcule tous les scores SAF pour un match.
+        """Calcule le CSI SAF v2.0 (12 facteurs, Section 29).
         
-        Args:
-            match_data: Données d'enrichissement (analyst_input)
-            candidate: Candidat SAF avec Context Score et VSI
-            analyst_1x2: Résultat de l'analyse 1X2
-            analyst_multi: Résultats de l'analyse multi-marchés
-            
-        Returns:
-            (SAFScore, SAFConfidenceIndex, DataQualityScore)
+        Le CSI est la SYNTHÈSE de l'analyse profonde, pas son substitut.
         """
         breakdowns = []
+        qs = getattr(candidate, '_qs_detail', {})
         
-        # 1. Context Score (depuis le pré-filtre)
-        ctx_score = candidate.context_score.raw_total if candidate.context_score else 50
-        breakdowns.append(ScoreBreakdown(
-            "context", ctx_score, 100, ctx_score / 100, 0.9,
-            "calculated", "Pré-filtre SAF"
-        ))
+        # 1. Rapport de forces (15) — depuis QS + analyste 1X2
+        rf_score = self._compute_rapport_forces(match_data, candidate, analyst_1x2, qs)
+        breakdowns.append(ScoreBreakdown("rapport_forces", rf_score, 100, rf_score/100, 0.8, "qs+analyst", ""))
         
-        # 2. Forme récente
+        # 2. Forme récente (10)
         form_score = self._compute_form_score(match_data)
-        breakdowns.append(ScoreBreakdown(
-            "form", form_score, 100, form_score / 100, 0.7,
-            "calculated" if match_data.get("forme_recente") else "estimated",
-            self._describe_form(match_data)
-        ))
+        breakdowns.append(ScoreBreakdown("forme", form_score, 100, form_score/100, 0.7, "qs+api", self._describe_form(match_data)))
         
-        # 3. Statistiques avancées
-        stats_score = self._compute_advanced_stats(match_data)
-        breakdowns.append(ScoreBreakdown(
-            "advanced_stats", stats_score, 100, stats_score / 100, 0.6,
-            "api" if match_data.get("stats_domicile_exterieur") else "estimated",
-            self._describe_stats(match_data)
-        ))
+        # 3. Domicile/Extérieur (10)
+        he_score = self._compute_home_away(match_data)
+        breakdowns.append(ScoreBreakdown("domicile_exterieur", he_score, 100, he_score/100, 0.8, "qs", ""))
         
-        # 4. Effectif
-        squad_score = self._compute_squad_score(match_data, candidate)
-        breakdowns.append(ScoreBreakdown(
-            "squad", squad_score, 100, squad_score / 100, 0.7,
-            "calculated",
-            f"Red Flags: {len(candidate.red_flags.flags) if candidate.red_flags else 0}"
-        ))
+        # 4. Contexte (10) — depuis Context Score
+        ctx_score = candidate.context_score.raw_total if candidate.context_score else 50
+        breakdowns.append(ScoreBreakdown("contexte", ctx_score, 100, ctx_score/100, 0.9, "prefilter", ""))
         
-        # 5. Domicile/Extérieur
-        home_away_score = self._compute_home_away(match_data)
-        breakdowns.append(ScoreBreakdown(
-            "home_away", home_away_score, 100, home_away_score / 100, 0.8,
-            "calculated" if match_data.get("forme_reciente") else "estimated",
-            ""
-        ))
+        # 5. Marché / Consensus (10)
+        market_score = self._compute_market_consensus(match_data, analyst_1x2, qs)
+        breakdowns.append(ScoreBreakdown("marche_consensus", market_score, 100, market_score/100, 0.7, "qs+web", ""))
         
-        # 6. H2H
-        h2h_score = self._compute_h2h(match_data)
-        breakdowns.append(ScoreBreakdown(
-            "h2h", h2h_score, 100, h2h_score / 100, 0.6,
-            "api" if match_data.get("h2h") else "estimated",
-            self._describe_h2h(match_data)
-        ))
+        # 6. Scénarios faibles (10) — test 0-0, 1-0, 0-1, 1-1
+        scenario_score = self._compute_weak_scenarios(match_data, analyst_1x2, analyst_multi)
+        breakdowns.append(ScoreBreakdown("scenarios_faibles", scenario_score, 100, scenario_score/100, 0.6, "analyst", ""))
         
-        # 7. Value & Marché
-        value_score = self._compute_value_market(match_data, candidate, analyst_1x2, analyst_multi)
-        breakdowns.append(ScoreBreakdown(
-            "value_market", value_score, 100, value_score / 100, 0.7,
-            "calculated",
-            ""
-        ))
+        # 7. Marchés prudents disponibles (10) — MRI + Double Chance/Under
+        prudent_score = self._compute_prudent_markets(match_data, analyst_multi)
+        breakdowns.append(ScoreBreakdown("marches_prudents", prudent_score, 100, prudent_score/100, 0.7, "analyst", ""))
         
-        # 8. Facteur de risque
-        risk_score = self._compute_risk_factor(candidate)
-        breakdowns.append(ScoreBreakdown(
-            "risk_factor", risk_score, 100, risk_score / 100, 0.9,
-            "calculated",
-            f"VSI: {candidate.vsi.total if candidate.vsi else 50:.0f}"
-        ))
+        # 8. Variance (5) — depuis VSI
+        vsi = candidate.vsi.total if candidate.vsi else 50
+        var_score = max(0, 100 - vsi)  # VSI bas = bon score
+        breakdowns.append(ScoreBreakdown("variance", var_score, 100, var_score/100, 0.9, "prefilter", f"VSI={vsi:.0f}"))
         
-        # === Calcul du SAF Score pondéré ===
+        # 9. Motivation (5) — depuis QS
+        mot_score = qs.get("motivation", 5) * 10 if qs else 50
+        breakdowns.append(ScoreBreakdown("motivation", mot_score, 100, mot_score/100, 0.7, "qs", ""))
+        
+        # 10. Qualité des données (5)
+        dq_score = self._compute_data_quality_score(match_data, candidate)
+        breakdowns.append(ScoreBreakdown("qualite_donnees", dq_score, 100, dq_score/100, 0.8, "calculated", ""))
+        
+        # 11. Cohérence tactique (5)
+        tact_score = self._compute_tactical_coherence(match_data, analyst_1x2, analyst_multi)
+        breakdowns.append(ScoreBreakdown("coherence_tactique", tact_score, 100, tact_score/100, 0.5, "estimated", ""))
+        
+        # 12. Red Flags (5) — pénalité
+        rf_count = len(candidate.red_flags.flags) if candidate.red_flags else 0
+        rf_score = max(0, 100 - rf_count * 15)
+        breakdowns.append(ScoreBreakdown("red_flags", rf_score, 100, rf_score/100, 0.9, "prefilter", f"{rf_count} flags"))
+        
+        # === Calcul du CSI pondéré ===
         total = 0.0
         for bd in breakdowns:
             weight = self.PILLAR_WEIGHTS.get(bd.component, 10) / 100
             total += bd.normalized * 100 * weight
         
-        # Appliquer les règles d'interaction (Chapitre 17)
-        kg = KnowledgeGraph()
-        interaction_data = {
-            "red_flags": len(candidate.red_flags.flags) if candidate.red_flags else 0,
-            "competition_type": candidate.context_score.competition_type.value if candidate.context_score else "autre",
-        }
-        applied_rules = kg.apply_interaction_rules(interaction_data)
-        
-        # Bonus/Malus d'interaction
-        interaction_bonus = 0.0
+        # Bonus/Malus interactions
         interaction_malus = 0.0
-        for rule in applied_rules:
-            impact = (1.0 - rule["multiplier"]) * 5  # Max 5 points par règle
-            interaction_malus += impact
+        if rf_count >= 4:
+            interaction_malus += 5
+        if vsi > 60:
+            interaction_malus += 3
         
-        # Pénalité données insuffisantes
-        data_penalty = 0.0
-        low_confidence_breakdowns = [b for b in breakdowns if b.confidence < 0.5]
-        if low_confidence_breakdowns:
-            data_penalty = len(low_confidence_breakdowns) * 2
+        # Pénalité données insuffisantes — réduite si données web présentes
+        low_conf = [b for b in breakdowns if b.confidence < 0.5]
+        has_web_data = bool(match_data.get("recherche_web") or match_data.get("cotes_web"))
+        data_penalty = len(low_conf) * (0.8 if has_web_data else 1.5)
         
-        adjusted_total = total - interaction_malus - data_penalty
+        adjusted_total = max(5, total - interaction_malus - data_penalty)
         
-        # Déterminer la décision
-        if adjusted_total >= 80:
+        # Décision SAF v2.0 §30
+        if adjusted_total >= 85:
             decision = SAFDecision.STRONG_SELECT
-        elif adjusted_total >= 65:
+        elif adjusted_total >= 80:
+            decision = SAFDecision.STRONG_SELECT
+        elif adjusted_total >= 75:
             decision = SAFDecision.SELECT
-        elif adjusted_total >= 50:
+        elif adjusted_total >= 70:
             decision = SAFDecision.WATCH
         else:
             decision = SAFDecision.SKIP
         
         saf_score = SAFScore(
-            context_score=ctx_score * 0.2,  # /20
-            form_score=form_score * 0.15,    # /15
-            advanced_stats_score=stats_score * 0.15,
-            squad_score=squad_score * 0.10,
-            home_away_score=home_away_score * 0.10,
-            h2h_score=h2h_score * 0.05,
-            value_market_score=value_score * 0.15,
-            risk_factor_score=risk_score * 0.10,
+            context_score=ctx_score * 0.10,
+            form_score=form_score * 0.10,
+            advanced_stats_score=rf_score * 0.15,
+            squad_score=0,
+            home_away_score=he_score * 0.10,
+            h2h_score=0,
+            value_market_score=market_score * 0.10,
+            risk_factor_score=rf_score * 0.05,
             total=total,
-            bonus_interaction=interaction_bonus,
+            bonus_interaction=0,
             malus_red_flags=interaction_malus,
             malus_data_quality=data_penalty,
             adjusted_total=adjusted_total,
             decision=decision,
-            justification=self._build_justification(breakdowns, applied_rules),
+            justification=self._build_justification(breakdowns, []),
             missing_data=[b.component for b in breakdowns if b.source == "estimated"],
         )
         
-        # === SCI (SAF Confidence Index) ===
-        sci = self._compute_sci(breakdowns, applied_rules, candidate)
-        
-        # === Data Quality Score ===
+        sci = self._compute_sci(breakdowns, [], candidate)
         dq = self._compute_data_quality(match_data, candidate)
         
         return saf_score, sci, dq
@@ -335,6 +311,72 @@ class SAFScoreCalculator:
             return 50.0
         else:
             return 20.0
+
+    # ------------------------------------------------------------------
+    # Nouvelles méthodes CSI v2.0 (12 facteurs)
+    # ------------------------------------------------------------------
+
+    def _compute_rapport_forces(self, data: dict, candidate: Any, analyst_1x2: dict | None, qs: dict) -> float:
+        """Rapport de forces (/100) — SAF v2.0 §6A."""
+        score = 50.0
+        if qs:
+            score += qs.get("rapport_forces", 8) * 3
+        if analyst_1x2:
+            dom = analyst_1x2.get("victoire_domicile", analyst_1x2.get("probabilites", {}).get("victoire_domicile", 0.33))
+            ext = analyst_1x2.get("victoire_exterieur", analyst_1x2.get("probabilites", {}).get("victoire_exterieur", 0.33))
+            score += abs(dom - ext) * 40
+        return max(10.0, min(95.0, score))
+
+    def _compute_market_consensus(self, data: dict, analyst_1x2: dict | None, qs: dict) -> float:
+        """Marché / Consensus (/100) — SAF v2.0 §6F."""
+        score = 40.0
+        web_odds = data.get("cotes_web") or data.get("recherche_web", {}).get("odds_web", {})
+        if web_odds and len(web_odds) >= 3:
+            score += 20
+        m_val = qs.get("marche", 5) if qs else 5
+        if isinstance(m_val, dict):
+            m_val = m_val.get("score", 5)
+        score += m_val * 2
+        return min(95.0, score)
+
+    def _compute_weak_scenarios(self, data: dict, analyst_1x2: dict | None, analyst_multi: list | None) -> float:
+        """Scénarios faibles (/100) — SAF v2.0 §10-11."""
+        if not analyst_multi:
+            return 40.0
+        justifs = " ".join([a.get("justification", "") for a in analyst_multi[:10]])
+        tested = sum(1 for s in ["0-0", "1-0", "0-1", "1-1"] if s in justifs)
+        return min(95.0, 50.0 + tested * 10)
+
+    def _compute_prudent_markets(self, data: dict, analyst_multi: list | None) -> float:
+        """Marchés prudents disponibles (/100) — SAF v2.0 §17."""
+        if not analyst_multi:
+            return 30.0
+        high_mri = ["double_chance", "under", "over_05", "over_15", "draw_no_bet"]
+        count = sum(1 for a in analyst_multi
+                   if any(m in a.get("famille", "").lower() for m in high_mri))
+        return min(95.0, 40.0 + count * 8)
+
+    def _compute_data_quality_score(self, data: dict, candidate: Any) -> float:
+        """Qualité des données (/100) — SAF v2.0 §25."""
+        score = 30.0
+        if data.get("recherche_web"): score += 25
+        if data.get("cotes_web"): score += 15
+        if data.get("forme_recente"): score += 15
+        if data.get("h2h"): score += 10
+        return min(95.0, score)
+
+    def _compute_tactical_coherence(self, data: dict, analyst_1x2: dict | None, analyst_multi: list | None) -> float:
+        """Cohérence tactique (/100) — SAF v2.0 §29."""
+        score = 50.0
+        if analyst_1x2 and analyst_multi:
+            dom = analyst_1x2.get("victoire_domicile", analyst_1x2.get("probabilites", {}).get("victoire_domicile", 0.33))
+            if dom > 0.5:
+                over_probas = [a.get("probabilite", 0) for a in analyst_multi
+                              if "over" in a.get("famille", "").lower() and "2.5" in str(a.get("cible", ""))]
+                if over_probas and over_probas[0] > 0.4:
+                    score += 20
+            score += 10
+        return min(90.0, score)
     
     # ------------------------------------------------------------------
     # SCI (SAF Confidence Index)
