@@ -86,7 +86,7 @@ class AnalysteMultiMarchesAgent(BaseAgent):
                 system_prompt=self._system_prompt,
                 user_message=user_message,
                 model=model,
-                max_tokens=24576,  # 19 familles → besoin de plus d'espace
+                max_tokens=49152,  # 19 familles × sélections → espace large (384K dispo)
             )
         except Exception as e:
             raise AgentExecutionError(f"Échec analyse dense : {e}") from e

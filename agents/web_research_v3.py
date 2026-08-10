@@ -393,8 +393,6 @@ Réponds en JSON avec: analyse_domicile, analyse_exterieur, h2h, contexte, confi
                 user_message=prompt,
                 max_tokens=2048,
                 temperature=0.2,
-                model="deepseek-v4-pro",
-                reasoning_effort="high",
             )
             content = response.content.strip()
             if content.startswith("```"):
@@ -467,9 +465,8 @@ Réponds en JSON:
             response = await self._provider.generate_text(
                 system_prompt="Expert football: extrais les données ET analyse le match. Concis, factuel, un seul JSON.",
                 user_message=prompt,
-                max_tokens=3072,
+                max_tokens=4096,
                 temperature=0.1,
-                model="deepseek-chat",  # Pas besoin de v4-pro pour l'extraction
             )
             content = response.content.strip()
             if content.startswith("```"):
@@ -547,8 +544,6 @@ Analyse ce match en 2-3 phrases par aspect. Format JSON:
             user_message=prompt,
             max_tokens=2048,
             temperature=0.2,
-            model="deepseek-v4-pro",
-            reasoning_effort="high",
         )
         content = response.content.strip()
         if content.startswith("```"):

@@ -827,7 +827,7 @@ class SAFPipeline:
                     opp.probabilite_implicite = round(1.0 / new_cote, 4)
                     opp.value = round((opp.probabilite_estimee * new_cote) - 1, 4)
 
-        all_opportunities = unique_opps[:40]  # Cap à 40 pour le LLM (v4-flash)
+        all_opportunities = unique_opps[:60]  # Pleine puissance des opportunités
 
         # Contexte enrichi pour le LLM
         analyses_context = {}

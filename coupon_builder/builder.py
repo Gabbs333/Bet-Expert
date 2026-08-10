@@ -617,7 +617,7 @@ class CouponBuilderLLM:
             response = await self._provider.generate_text(
                 system_prompt=COUPON_BUILDER_SYSTEM_PROMPT,
                 user_message=json.dumps(input_data, ensure_ascii=False, indent=2),
-                max_tokens=32768,
+                max_tokens=49152,
                 temperature=0.3,
                 model="deepseek-v4-flash",
             )
