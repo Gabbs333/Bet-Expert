@@ -437,8 +437,24 @@ class MatchDiscoveryAgent:
             except Exception as e:
                 logger.debug("TheSportsDB day %s: %s", date_str, e)
             
-            # Approche 2: requêtes par ligues actives en août (par IDs vérifiés)
+            # Approche 2: requêtes par ligues — TOUTES les ligues majeures
             active_league_ids = [
+                # === Europe — Top 5 ===
+                4328,  # English Premier League
+                4335,  # Spanish La Liga
+                4332,  # Italian Serie A
+                4331,  # German Bundesliga
+                4334,  # French Ligue 1
+                # === Europe — Second tier ===
+                4329,  # English Championship
+                4337,  # Dutch Eredivisie
+                4344,  # Portuguese Primeira Liga
+                4336,  # Belgian Pro League
+                4350,  # Austrian Bundesliga
+                4351,  # Swiss Super League
+                4356,  # Scottish Premiership
+                4330,  # English League One
+                # === Europe — Other active ===
                 4406,  # Argentinian Primera Division
                 4413,  # Brazilian Serie A
                 4391,  # Russian Premier League
@@ -459,6 +475,19 @@ class MatchDiscoveryAgent:
                 4480,  # Icelandic Urvalsdeild
                 4485,  # Peruvian Primera Division
                 4495,  # Paraguayan Primera Division
+                # === Europe — Additional ===
+                4355,  # Greek Super League
+                4358,  # Turkish Super Lig
+                4364,  # Czech First League
+                4361,  # Danish Superliga
+                4359,  # Polish Ekstraklasa
+                4367,  # Croatian Prva Liga
+                4368,  # Serbian Super Liga
+                4372,  # Ukrainian Premier League
+                4376,  # Romanian Liga I
+                4378,  # Bulgarian First League
+                4380,  # Hungarian NB I
+                4384,  # Slovenian Prva Liga
             ]
             for lid in active_league_ids:
                 try:
