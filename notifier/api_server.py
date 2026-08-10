@@ -814,21 +814,23 @@ async def analyze(request: AnalyseRequest):
                 # Si recherche web a des cotes, on les ajoute aux opportunités
             if "recherche_web" in analyst_input:
                 web_context = analyst_input["recherche_web"]
-                for odd_group in web_context.get("odds_web", []):
-                    # Créer des opportunités à partir des cotes web
-                    for sel_name, sel_cote in odd_group.get("selections", {}).items():
+                odds_web = web_context.get("odds_web", {})
+                # odds_web peut être un dict (format 1X2: {"1": 1.85, "X": 3.40}) ou une liste
+                if isinstance(odds_web, dict) and odds_web:
+                    for sel_name, sel_cote in odds_web.items():
+                        if not isinstance(sel_cote, (int, float)):
+                            continue
                         all_opportunities.append(Opportunity(
                             match_id=match_name,
-                            marche=odd_group.get("marche", "web_odds"),
-                            selection=sel_name,
-                            cible=odd_group.get("cible"),
-                            cote=sel_cote,
-                            probabilite_estimee=0.5, # Sera ajusté par les analyses si disponibles
-                            probabilite_implicite=1.0 / sel_cote if sel_cote > 0 else 0.5,
-                            value=(0.5 * sel_cote) - 1, # Value par défaut
+                            marche="1x2_web",
+                            selection={"1": "victoire_domicile", "X": "nul", "2": "victoire_exterieur"}.get(sel_name, sel_name),
+                            cote=float(sel_cote),
+                            probabilite_estimee=0.5,
+                            probabilite_implicite=1.0 / float(sel_cote) if sel_cote > 0 else 0.5,
+                            value=(0.5 * float(sel_cote)) - 1,
                             niveau_confiance_analyse="moyen",
-                            niveau_confiance_extraction="eleve", # Web est jugé fiable
-                            niveau_risque_integrite="faible",
+                            niveau_confiance_extraction="eleve",
+                            score_composite=0.5,
                         ))
 
             # Opportunites pour le coupon builder (existing BetPawa ones)
