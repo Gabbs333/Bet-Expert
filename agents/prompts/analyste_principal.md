@@ -173,6 +173,19 @@ Pour chaque match, suis cette grille de raisonnement. **Pose-toi ces questions d
   de données réelles. Ils priment sur ton estimation de mémoire.
 - **xG web** : si `xg_web` est présent, ces expected goals sont des VRAIES STATS, pas des estimations.
 - **H2H web** : si `h2h_web` est présent, ce sont les VRAIES confrontations directes.
+- **Attaque/Défense web** : si `attaque_domicile_web`, `defense_domicile_web`, `attaque_exterieur_web`,
+  `defense_exterieur_web` sont présents, ce sont des analyses QUALITATIVES détaillées :
+  style de jeu, création, conversion, perméabilité, vulnérabilités, maillon faible.
+  Utilise-les pour le croisement des 4 quadrants (section Attaque/Défense).
+- **Stade web** : si `stade_web` est présent, intègre la pelouse, l'ambiance, l'altitude —
+  un terrain détrempé ou synthétique change les buts attendus et le style de jeu.
+- **Voyage extérieur** : si `voyage_exterieur_web` est présent, évalue la fatigue du déplacement
+  (distance, durée, climat) — un voyage de 5000 km dégrade la performance réelle.
+- **Incidents contexte** : si `incidents_contexte_web` est présent, c'est de l'OR MASSIF :
+  grèves, crises internes, changement d'entraîneur, sanctions, contexte social.
+  Ces éléments expliquent souvent ce que les stats ne peuvent pas voir.
+- **Infos insolites** : si `infos_insolites` est présent, lis-les ATTENTIVEMENT.
+  C'est là que se cachent les biais invisibles des modèles.
 - **Sources visitées** : `sources_visitees` indique quels sites ont été consultés avec succès.
   Plus il y a de sources, plus les infos sont fiables (recoupement).
 

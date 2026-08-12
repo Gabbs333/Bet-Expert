@@ -60,6 +60,11 @@ class WebResearchResultV3:
     defense_away: dict = field(default_factory=dict)
     infos_insolites: str = ""
 
+    # Granularité contextuelle (terrain, voyage, incidents)
+    stade: dict = field(default_factory=dict)
+    voyage_exterieur: dict = field(default_factory=dict)
+    incidents_contexte: dict = field(default_factory=dict)
+
     injuries_home: list[str] = field(default_factory=list)
     injuries_away: list[str] = field(default_factory=list)
     h2h_summary: str = ""
@@ -241,17 +246,21 @@ class WebResearchAgentV3:
             f"{dom} vs {ext} head to head H2H history results",
             # 6. Blessures et compos
             f"{dom} {ext} injuries squad lineup news 2026",
-            # 7. ATTAQUE domicile — style, stats offensives
+            # 7. ATTAQUE domicile
             f"{dom} attack style stats goals scored xG {league} 2026",
-            # 8. DÉFENSE extérieur — perméabilité, buts concédés
+            # 8. DÉFENSE extérieur
             f"{ext} defense record goals conceded xGA {league} 2026",
-            # 9. ATTAQUE extérieur + DÉFENSE domicile
+            # 9. Croisement attaque/défense
             f"{dom} defense {ext} attack stats {league} 2026",
             # 10. Contexte — enjeu, classement
             f"{dom} {ext} match preview standings context {league}",
-            # 11. Stats Soccerway
-            f"site:soccerway.com {dom} {ext} statistics",
-            # 12. Pronostics et analyse
+            # 11. Stade et pelouse
+            f"{dom} stadium pitch condition turf quality 2026",
+            # 12. Voyage équipe extérieure
+            f"{ext} travel distance away trip {dom} away",
+            # 13. Incidents, crise, contexte social
+            f"{dom} OR {ext} team news crisis incident unrest strike 2026",
+            # 14. Pronostics et analyse
             f"{dom} {ext} prediction analysis expert {league}",
         ]
 
@@ -544,7 +553,26 @@ pour les analystes qui en ont besoin pour les marchés de buts.
   "analyse_exterieur": "Style de jeu, forces, faiblesses, dynamique en 2-3 phrases",
   "dynamique_match": "Comment le match devrait se dérouler — pressing, possession, rythme",
   "meteo": "Conditions météo si pertinentes (pluie, vent, chaleur)",
-  "infos_insolites": "Éléments que les stats ignorent: pelouse, voyage, contexte local, tension interne, changement récent d'entraîneur",
+  "stade": {
+    "nom": "Nom du stade si trouvé",
+    "pelouse": "État de la pelouse (bonne, mauvaise, synthétique, détrempée)",
+    "affluence": "Ambiance attendue, guichets fermés, stade hostile",
+    "altitude": "Altitude inhabituelle si pertinente (ex: La Paz 3600m)"
+  },
+  "voyage_exterieur": {
+    "distance_km": 800,
+    "duree": "12h de bus OU vol direct",
+    "fatigue": "Déplacement lourd OU confortable",
+    "depaysement": "Changement climatique/horaire important ou non"
+  },
+  "incidents_contexte": {
+    "greve": "Grève des transports/supporters si mentionnée",
+    "crise_interne": "Conflit vestiaire, joueur écarté, tension coach-dirigeants",
+    "changement_entraineur": "Nouveau coach récent et effet potentiel",
+    "sanctions": "Huis clos, retrait de points, interdiction de stade",
+    "evenement_local": "Fête locale, contexte social, instabilité"
+  },
+  "infos_insolites": "Tout élément que les stats ignorent et qui peut influencer le match",
   "confiance_donnees": "eleve|moyen|faible"
 }}
 
@@ -554,12 +582,14 @@ pour les analystes qui en ont besoin pour les marchés de buts.
 - xG/xGA: cherche les expected goals créés ET concédés — understat, fbref, xgscore
 - ATTAQUE/DÉFENSE: c'est la partie la PLUS IMPORTANTE. Extrais tout ce qui concerne
   le style, la création, la conversion, la perméabilité, les vulnérabilités.
+- STADE: pelouse, ambiance, altitude — tout ce qui rend le match atypique.
+- VOYAGE: la distance et la fatigue du déplacement de l'équipe extérieure.
+- INCIDENTS: grèves, crises internes, changements d'entraîneur, sanctions, contexte social.
 - Forme: V=Victoire, N=Nul, D=Défaite. Donne les 5 derniers si possible.
 - Blessures: liste les joueurs absents avec la raison ET la date de retour si dispo.
 - H2H: donne un résumé + quelques résultats détaillés.
 - Stats: buts moyens, % over 1.5/2.5, BTTS%, possession si trouvés.
 - Contexte: enjeu (titre, maintien, qualification), phase de saison.
-- infos_insolites: tout ce qui sort de l'ordinaire et que les stats n'expliquent pas.
 - Si une donnée est ABSENTE des snippets: mets 0, "", ou [] — N'INVENTE PAS.
 - Sois EXHAUSTIF. Mieux vaut un champ vide qu'une hallucination."""
 
@@ -606,6 +636,9 @@ pour les analystes qui en ont besoin pour les marchés de buts.
         result.attaque_away = data.get("attaque_exterieur", {}) or {}
         result.defense_away = data.get("defense_exterieur", {}) or {}
         result.infos_insolites = data.get("infos_insolites", "") or ""
+        result.stade = data.get("stade", {}) or {}
+        result.voyage_exterieur = data.get("voyage_exterieur", {}) or {}
+        result.incidents_contexte = data.get("incidents_contexte", {}) or {}
         result.injuries_home = data.get("injuries_home", [])
         result.injuries_away = data.get("injuries_away", [])
         result.h2h_summary = data.get("h2h", "")
@@ -717,6 +750,14 @@ Analyse ce match en 2-3 phrases par aspect. Format JSON:
             ctx["defense_exterieur_web"] = result.defense_away
         if result.infos_insolites:
             ctx["infos_insolites"] = result.infos_insolites
+
+        # --- Granularité contextuelle (stade, voyage, incidents) ---
+        if result.stade:
+            ctx["stade_web"] = result.stade
+        if result.voyage_exterieur:
+            ctx["voyage_exterieur_web"] = result.voyage_exterieur
+        if result.incidents_contexte:
+            ctx["incidents_contexte_web"] = result.incidents_contexte
 
         # --- Stats avancées ---
         stats_web = {}
