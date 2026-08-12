@@ -50,6 +50,15 @@ class WebResearchResultV3:
     over_25_pct: float = 0.0
     btts_pct: float = 0.0
     possession_home_pct: float = 0.0
+    xga_home: float = 0.0
+    xga_away: float = 0.0
+
+    # Granularité attaque/défense (pour les analystes)
+    attaque_home: dict = field(default_factory=dict)
+    defense_home: dict = field(default_factory=dict)
+    attaque_away: dict = field(default_factory=dict)
+    defense_away: dict = field(default_factory=dict)
+    infos_insolites: str = ""
 
     injuries_home: list[str] = field(default_factory=list)
     injuries_away: list[str] = field(default_factory=list)
@@ -232,13 +241,17 @@ class WebResearchAgentV3:
             f"{dom} vs {ext} head to head H2H history results",
             # 6. Blessures et compos
             f"{dom} {ext} injuries squad lineup news 2026",
-            # 7. Contexte — enjeu, classement
+            # 7. ATTAQUE domicile — style, stats offensives
+            f"{dom} attack style stats goals scored xG {league} 2026",
+            # 8. DÉFENSE extérieur — perméabilité, buts concédés
+            f"{ext} defense record goals conceded xGA {league} 2026",
+            # 9. ATTAQUE extérieur + DÉFENSE domicile
+            f"{dom} defense {ext} attack stats {league} 2026",
+            # 10. Contexte — enjeu, classement
             f"{dom} {ext} match preview standings context {league}",
-            # 8. Stats spécifiques — Soccerway/Flashscore
+            # 11. Stats Soccerway
             f"site:soccerway.com {dom} {ext} statistics",
-            # 9. Stats FBref
-            f"site:fbref.com {dom} {ext} match stats",
-            # 10. Pronostics et analyse
+            # 12. Pronostics et analyse
             f"{dom} {ext} prediction analysis expert {league}",
         ]
 
@@ -470,9 +483,10 @@ Réponds en JSON avec: analyse_domicile, analyse_exterieur, h2h, contexte, confi
 ## RÉSULTATS DE RECHERCHE WEB ({len(snippets[:30])} sources)
 {snippets_text}
 
-## TÂCHE — Extraction COMPLÈTE
+## TÂCHE — Extraction COMPLÈTE AVEC GRANULARITÉ ATTAQUE/DÉFENSE
 
-Réponds en JSON avec TOUS les champs. Plus tu es précis, mieux c'est.
+Réponds en JSON avec TOUS les champs. La granularité attaque/défense est CRITIQUE
+pour les analystes qui en ont besoin pour les marchés de buts.
 {{
   "odds_1x2": {{"1": 1.85, "X": 3.40, "2": 4.20}},
   "odds_over_under": [{{"line": 1.5, "over": 1.30, "under": 3.20}}, {{"line": 2.5, "over": 1.75, "under": 1.95}}],
@@ -481,12 +495,44 @@ Réponds en JSON avec TOUS les champs. Plus tu es précis, mieux c'est.
   "form_away": "D-V-N-V-D",
   "xg_home": 1.55,
   "xg_away": 1.43,
+  "xga_home": 1.10,
+  "xga_away": 1.65,
   "goals_home_avg": 1.8,
   "goals_away_avg": 1.1,
   "over_15_pct": 75,
   "over_25_pct": 52,
   "btts_pct": 48,
   "possession_home_pct": 55,
+
+  "attaque_home": {{
+    "style": "Pressing haut, jeu sur les ailes, transitions rapides",
+    "creation": "Beaucoup d'occasions (xG élevé, beaucoup de tirs cadrés)",
+    "conversion": "Clinique devant le but OU gaspilleuse",
+    "danger_principal": "Ailier gauche rapide, buteur en forme, coups de pied arrêtés",
+    "faiblesse_offensive": "Dépend d'un seul joueur, peu créatif contre bloc bas"
+  }},
+  "defense_home": {{
+    "style": "Bloc haut agressif OU bloc bas compact",
+    "permeabilite": "Solide (peu de xGA) OU poreuse",
+    "erreurs": "Erreurs individuelles fréquentes, penalties concédés",
+    "vulnerabilite": "Lente derrière, mauvaise sur coups de pied arrêtés, couloirs exposés",
+    "maillon_faible": "Latéral lent, gardien fébrile, charnière inexpérimentée"
+  }},
+  "attaque_exterieur": {{
+    "style": "Contre-attaque, jeu direct, possession patiente",
+    "creation": "Peu d'occasions mais efficaces OU stérile",
+    "conversion": "Clinique OU gaspilleuse",
+    "danger_principal": "Buteur de contres, jeu aérien, coups de pied arrêtés",
+    "faiblesse_offensive": "Incapable de tenir le ballon, dépendant des contres"
+  }},
+  "defense_exterieur": {{
+    "style": "Bloc bas à 10, pressing par séquences",
+    "permeabilite": "Solide OU poreuse",
+    "erreurs": "Erreurs individuelles fréquentes",
+    "vulnerabilite": "Joueurs lents, mauvais marquage sur centres",
+    "maillon_faible": "Garde trop court, milieu défensif absent"
+  }},
+
   "injuries_home": ["Joueur1 (blessure, date retour)"],
   "injuries_away": ["Joueur2 (suspendu)"],
   "h2h": "Sur 10 derniers matchs: 4V domicile, 3N, 3V extérieur. Dernier: 2-1.",
@@ -498,18 +544,22 @@ Réponds en JSON avec TOUS les champs. Plus tu es précis, mieux c'est.
   "analyse_exterieur": "Style de jeu, forces, faiblesses, dynamique en 2-3 phrases",
   "dynamique_match": "Comment le match devrait se dérouler — pressing, possession, rythme",
   "meteo": "Conditions météo si pertinentes (pluie, vent, chaleur)",
+  "infos_insolites": "Éléments que les stats ignorent: pelouse, voyage, contexte local, tension interne, changement récent d'entraîneur",
   "confiance_donnees": "eleve|moyen|faible"
 }}
 
 ## RÈGLES D'EXTRACTION
 - CHERCHE ACTIVEMENT dans les snippets. Beaucoup de données sont présentes.
 - odds: cherche les cotes chez les bookmakers (Bet365, 1xBet, Betway, etc.)
-- xG: cherche les expected goals (xG, xGA) — sites comme understat, fbref, xgscore
+- xG/xGA: cherche les expected goals créés ET concédés — understat, fbref, xgscore
+- ATTAQUE/DÉFENSE: c'est la partie la PLUS IMPORTANTE. Extrais tout ce qui concerne
+  le style, la création, la conversion, la perméabilité, les vulnérabilités.
 - Forme: V=Victoire, N=Nul, D=Défaite. Donne les 5 derniers si possible.
 - Blessures: liste les joueurs absents avec la raison ET la date de retour si dispo.
 - H2H: donne un résumé + quelques résultats détaillés.
 - Stats: buts moyens, % over 1.5/2.5, BTTS%, possession si trouvés.
 - Contexte: enjeu (titre, maintien, qualification), phase de saison.
+- infos_insolites: tout ce qui sort de l'ordinaire et que les stats n'expliquent pas.
 - Si une donnée est ABSENTE des snippets: mets 0, "", ou [] — N'INVENTE PAS.
 - Sois EXHAUSTIF. Mieux vaut un champ vide qu'une hallucination."""
 
@@ -517,7 +567,7 @@ Réponds en JSON avec TOUS les champs. Plus tu es précis, mieux c'est.
             response = await self._provider.generate_text(
                 system_prompt="Expert football data analyst: extrais TOUTES les données disponibles. Exhaustif, factuel. N'invente rien.",
                 user_message=prompt,
-                max_tokens=8192,  # Plus de place pour extraction riche
+                max_tokens=12000,  # Granularité attaque/défense exige plus d'espace
                 temperature=0.1,
                 model="deepseek-chat",  # deepseek-chat > flash pour extraction JSON
             )
@@ -548,6 +598,14 @@ Réponds en JSON avec TOUS les champs. Plus tu es précis, mieux c'est.
         result.over_25_pct = float(data.get("over_25_pct", 0) or 0)
         result.btts_pct = float(data.get("btts_pct", 0) or 0)
         result.possession_home_pct = float(data.get("possession_home_pct", 0) or 0)
+        result.xga_home = float(data.get("xga_home", 0) or 0)
+        result.xga_away = float(data.get("xga_away", 0) or 0)
+        # Granularité attaque/défense
+        result.attaque_home = data.get("attaque_home", {}) or {}
+        result.defense_home = data.get("defense_home", {}) or {}
+        result.attaque_away = data.get("attaque_exterieur", {}) or {}
+        result.defense_away = data.get("defense_exterieur", {}) or {}
+        result.infos_insolites = data.get("infos_insolites", "") or ""
         result.injuries_home = data.get("injuries_home", [])
         result.injuries_away = data.get("injuries_away", [])
         result.h2h_summary = data.get("h2h", "")
@@ -640,11 +698,25 @@ Analyse ce match en 2-3 phrases par aspect. Format JSON:
             }
 
         # --- xG (section 2.0d) ---
-        if result.xg_home or result.xg_away:
+        if result.xg_home or result.xg_away or result.xga_home or result.xga_away:
             ctx["xg_web"] = {
                 "domicile": result.xg_home,
                 "exterieur": result.xg_away,
+                "xga_domicile": result.xga_home,
+                "xga_exterieur": result.xga_away,
             }
+
+        # --- Granularité attaque/défense (CRITIQUE pour les analystes) ---
+        if result.attaque_home:
+            ctx["attaque_domicile_web"] = result.attaque_home
+        if result.defense_home:
+            ctx["defense_domicile_web"] = result.defense_home
+        if result.attaque_away:
+            ctx["attaque_exterieur_web"] = result.attaque_away
+        if result.defense_away:
+            ctx["defense_exterieur_web"] = result.defense_away
+        if result.infos_insolites:
+            ctx["infos_insolites"] = result.infos_insolites
 
         # --- Stats avancées ---
         stats_web = {}
